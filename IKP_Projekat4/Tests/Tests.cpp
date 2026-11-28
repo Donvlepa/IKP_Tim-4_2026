@@ -70,6 +70,30 @@ int main()
     std::cout << "\n[REGISTRATION SERVER]\n";
     runRegistrationServerTests();
 
+    std::cout << "\n[CONNECTION HANDOFF]\n";
+    runConnectionHandoffTests();
+
+    std::cout << "\n[TUR RECEIVER]\n";
+    runTurReceiverTests();
+
+    std::cout << "\n[TWR RECEIVER]\n";
+    runTwrReceiverTests();
+
+    std::cout << "\n[REQUEST REGISTRY]\n";
+    runRequestRegistryTests();
+
+    std::cout << "\n[TUR REQUEST INTEGRATION]\n";
+    runTurRequestIntegrationTests();
+
+    std::cout << "\n[WORKER REGISTRY]\n";
+    runWorkerRegistryTests();
+
+    std::cout << "\n[TWR WORKER INTEGRATION]\n";
+    runTwrWorkerIntegrationTests();
+
+    std::cout << "\n[RECEIVER SYSTEM INTEGRATION]\n";
+    runReceiverSystemIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

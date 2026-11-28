@@ -62,3 +62,27 @@ void runWorkerRegistrationTests();
 
 // Runs registration server tests.
 void runRegistrationServerTests();
+
+// Runs connection handoff tests.
+void runConnectionHandoffTests();
+
+// Runs TUR receiver tests.
+void runTurReceiverTests();
+
+// Runs TWR receiver tests.
+void runTwrReceiverTests();
+
+// Runs request registry tests.
+void runRequestRegistryTests();
+
+// Runs TUR request integration tests.
+void runTurRequestIntegrationTests();
+
+// Runs worker registry tests.
+void runWorkerRegistryTests();
+
+// Runs TWR worker registry integration tests.
+void runTwrWorkerIntegrationTests();
+
+// Runs complete receiver system integration tests.
+void runReceiverSystemIntegrationTests();

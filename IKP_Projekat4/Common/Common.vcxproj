@@ -135,6 +135,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="ConnectionContext.h" />
+    <ClInclude Include="ConnectionHandoff.h" />
     <ClInclude Include="Constants.h" />
     <ClInclude Include="Enums.h" />
     <ClInclude Include="framework.h" />
@@ -150,15 +152,21 @@
     <ClInclude Include="RegistrationServer.h" />
     <ClInclude Include="Request.h" />
     <ClInclude Include="RequestEntry.h" />
+    <ClInclude Include="RequestRegistry.h" />
     <ClInclude Include="SendUtils.h" />
     <ClInclude Include="SocketUtils.h" />
     <ClInclude Include="TcpClient.h" />
     <ClInclude Include="TcpListener.h" />
+    <ClInclude Include="TurReceiver.h" />
+    <ClInclude Include="TwrReceiver.h" />
     <ClInclude Include="WinsockContext.h" />
     <ClInclude Include="WorkerEntry.h" />
+    <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Common.cpp" />
+    <ClCompile Include="ConnectionContext.cpp" />
+    <ClCompile Include="ConnectionHandoff.cpp" />
     <ClCompile Include="MessageBuffer.cpp" />
     <ClCompile Include="MessageIO.cpp" />
     <ClCompile Include="PayloadCodec.cpp" />
@@ -171,11 +179,15 @@
     <ClCompile Include="Protocol.cpp" />
     <ClCompile Include="RegistrationServer.cpp" />
     <ClCompile Include="RequestEntry.cpp" />
+    <ClCompile Include="RequestRegistry.cpp" />
     <ClCompile Include="SendUtils.cpp" />
     <ClCompile Include="SocketUtils.cpp" />
     <ClCompile Include="TcpClient.cpp" />
     <ClCompile Include="TcpListener.cpp" />
+    <ClCompile Include="TurReceiver.cpp" />
+    <ClCompile Include="TwrReceiver.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
+    <ClCompile Include="WorkerRegistry.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -134,6 +134,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ConnectionHandoffTests.cpp" />
     <ClCompile Include="ConstantsTests.cpp" />
     <ClCompile Include="EnumsTests.cpp" />
     <ClCompile Include="HashMapTests.cpp" />
@@ -145,17 +146,24 @@
     <ClCompile Include="PayloadTests.cpp" />
     <ClCompile Include="ProtocolTests.cpp" />
     <ClCompile Include="QueueTests.cpp" />
+    <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />
     <ClCompile Include="RegistrationServerTests.cpp" />
     <ClCompile Include="RequestEntryTests.cpp" />
+    <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />
     <ClCompile Include="SendUtilsTests.cpp" />
     <ClCompile Include="SocketUtilsTests.cpp" />
     <ClCompile Include="TcpClientTests.cpp" />
     <ClCompile Include="TcpListenerTests.cpp" />
     <ClCompile Include="Tests.cpp" />
+    <ClCompile Include="TurReceiverTests.cpp" />
+    <ClCompile Include="TurRequestIntegrationTests.cpp" />
+    <ClCompile Include="TwrReceiverTests.cpp" />
+    <ClCompile Include="TwrWorkerIntegrationTests.cpp" />
     <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
     <ClCompile Include="WorkerRegistrationTests.cpp" />
+    <ClCompile Include="WorkerRegistryTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Common\Common.vcxproj">
