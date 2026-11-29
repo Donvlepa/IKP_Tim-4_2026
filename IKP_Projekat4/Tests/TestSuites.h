@@ -1,3 +1,4 @@
+
 #pragma once
 
 // Runs enumeration tests.
@@ -86,3 +87,30 @@ void runTwrWorkerIntegrationTests();
 
 // Runs complete receiver system integration tests.
 void runReceiverSystemIntegrationTests();
+
+// Runs priority scheduler tests.
+void runPrioritySchedulerTests();
+
+// Runs request dispatcher reservation tests.
+void runRequestRegistryDispatchTests();
+
+// Runs request assignment and requeue tests.
+void runRequestRegistryAssignmentTests();
+
+// Runs worker dispatcher reservation tests.
+void runWorkerRegistryDispatchTests();
+
+// Runs worker session protection tests.
+void runWorkerRegistrySessionTests();
+
+// Runs protected assignment sender tests.
+void runAssignmentSenderTests();
+
+// Runs dispatcher operation tests.
+void runDispatcherTests();
+
+// Runs dispatcher thread tests.
+void runDispatcherThreadTests();
+
+// Runs complete dispatcher system integration tests.
+void runDispatcherSystemIntegrationTests();

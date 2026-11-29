@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <winsock2.h>
@@ -10,6 +11,7 @@
 #include "Queue.h"
 #include "RequestEntry.h"
 #include "Payloads.h"
+#include "PriorityScheduler.h"
 
 // Contains a safe copy of registered request metadata.
 struct RegisteredRequestInfo
@@ -32,6 +34,36 @@ struct RegisteredRequestInfo
     bool responseSent = false;
 
     uint32_t dataSize = 0;
+};
+
+// Describes a request reserved by the dispatcher.
+struct RequestReservation
+{
+    uint64_t lbRequestId = 0;
+
+    Priority priority = Priority::LOW;
+
+    PriorityQueueState queuesBefore
+    {
+        false, false, false
+    };
+};
+
+// Describes a started request assignment.
+struct RequestAssignment
+{
+    uint64_t lbRequestId = 0;
+
+    uint64_t attemptId = 0;
+
+    uint64_t workerId = 0;
+
+    Priority priority = Priority::LOW;
+
+    PriorityQueueState queuesAfter
+    {
+        false, false, false
+    };
 };
 
 // Owns request entries, priority queues and the request semaphore.
@@ -93,6 +125,40 @@ public:
         uint64_t& lbRequestId
     ) noexcept;
 
+    // Waits for a request signal and reserves a queue head.
+    // Only the dispatcher may own a request reservation.
+    // Returns zero on success.
+    // Leaves the output unchanged on failure.
+    int reserveNext(
+        const PriorityScheduler& scheduler,
+        RequestReservation& reservation,
+        DWORD timeoutMs = 0
+    ) noexcept;
+
+    // Cancels the current reservation and restores its signal.
+    int cancelReservation(
+        uint64_t lbRequestId
+    ) noexcept;
+
+    // Removes a reserved request from its queue and starts
+    // a new assignment attempt.
+    // The dispatcher must already own a worker reservation.
+    // Leaves the output unchanged on failure.
+    // On failure the request reservation remains active.
+    int startAssignment(
+        uint64_t lbRequestId,
+        uint64_t workerId,
+        RequestAssignment& assignment
+    ) noexcept;
+
+    // Returns an active assignment to the front of its queue.
+    // Validates the request, worker and attempt identifiers.
+    int requeueAssignment(
+        uint64_t lbRequestId,
+        uint64_t workerId,
+        uint64_t attemptId
+    ) noexcept;
+
     std::size_t size() noexcept;
 
     std::size_t getQueueSize(
@@ -130,8 +196,15 @@ private:
 
     int fatalError_;
 
+    // Zero means that no request is currently reserved.
+    uint64_t reservedRequestId_ = 0;
+
     // Selects the queue associated with a priority.
     Queue<uint64_t>* selectQueue(
         Priority priority
     ) noexcept;
+
+    // Restores one semaphore signal.
+    // The registry lock must already be held.
+    int restoreRequestSignalLocked() noexcept;
 };

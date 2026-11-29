@@ -1,3 +1,4 @@
+
 #include <iostream>
 #include "TestSuites.h"
 
@@ -93,6 +94,33 @@ int main()
 
     std::cout << "\n[RECEIVER SYSTEM INTEGRATION]\n";
     runReceiverSystemIntegrationTests();
+
+    std::cout << "\n[PRIORITY SCHEDULER]\n";
+    runPrioritySchedulerTests();
+
+    std::cout << "\n[REQUEST REGISTRY DISPATCH]\n";
+    runRequestRegistryDispatchTests();
+
+    std::cout << "\n[REQUEST REGISTRY ASSIGNMENT]\n";
+    runRequestRegistryAssignmentTests();
+
+    std::cout << "\n[WORKER REGISTRY DISPATCH]\n";
+    runWorkerRegistryDispatchTests();
+
+    std::cout << "\n[WORKER REGISTRY SESSION]\n";
+    runWorkerRegistrySessionTests();
+
+    std::cout << "\n[ASSIGNMENT SENDER]\n";
+    runAssignmentSenderTests();
+
+    std::cout << "\n[DISPATCHER]\n";
+    runDispatcherTests();
+
+    std::cout << "\n[DISPATCHER THREAD]\n";
+    runDispatcherThreadTests();
+
+    std::cout << "\n[DISPATCHER SYSTEM INTEGRATION]\n";
+    runDispatcherSystemIntegrationTests();
 
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";

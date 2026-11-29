@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <winsock2.h>
@@ -24,4 +25,7 @@ struct WorkerEntry
 
     // Identifier of the currently assigned request.
     uint64_t currentRequestId = 0;
+
+    // Identifier of the current worker reservation.
+    uint64_t currentReservationId = 0;
 };

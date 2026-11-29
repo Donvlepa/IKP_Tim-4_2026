@@ -1,3 +1,4 @@
+
 #include "pch.h"
 
 #include <winsock2.h>
@@ -39,7 +40,7 @@ namespace
     };
 }
 
-// Initializes the worker registry and semaphore.
+// Initializes the worker registry and synchronization resources.
 WorkerRegistry::WorkerRegistry(
     std::size_t maxWorkers,
     std::size_t maxQueueItems
@@ -54,6 +55,14 @@ WorkerRegistry::WorkerRegistry(
     fatalError_(0)
 {
     InitializeCriticalSection(&lock_);
+
+    // Initialize all worker session locks.
+    for (std::size_t i = 0;
+        i < SESSION_LOCK_COUNT;
+        ++i)
+    {
+        InitializeSRWLock(&sessionLocks_[i]);
+    }
 
     if (maxWorkers_ == 0 ||
         maxWorkers_ > MAX_WORKER_RECORDS ||
@@ -83,7 +92,7 @@ WorkerRegistry::WorkerRegistry(
 }
 
 // Releases owned worker records and synchronization resources.
-// All external threads must already be stopped.
+// All external threads and send leases must already be stopped.
 WorkerRegistry::~WorkerRegistry() noexcept
 {
     registry_.forEach(
@@ -169,8 +178,12 @@ int WorkerRegistry::registerWorker(
     }
 
     // STEP 3: Check capacity and identifier availability.
+    const std::size_t busyWorkers =
+        activeWorkers_ - freeWorkerCount_;
+
+    // Reserve queue capacity for workers that are currently busy.
     if (nextSessionId_ == 0 ||
-        freeWorkers_.size() >= maxQueueItems_)
+        freeWorkers_.size() + busyWorkers >= maxQueueItems_)
     {
         return WSAENOBUFS;
     }
@@ -198,6 +211,8 @@ int WorkerRegistry::registerWorker(
     newState.lastHeartbeatMs = heartbeatTimeMs;
 
     newState.currentRequestId = 0;
+
+    newState.currentReservationId = 0;
 
     // Allocate a record only for a new worker identifier.
     if (isNewWorker)
@@ -249,7 +264,7 @@ int WorkerRegistry::registerWorker(
 
     sessionId = newSessionId;
 
-    // STEP 7: Notify the future dispatcher.
+    // STEP 7: Notify the dispatcher.
     if (!ReleaseSemaphore(
         semFreeWorkers_,
         1,
@@ -342,6 +357,12 @@ bool WorkerRegistry::markDead(
         return false;
     }
 
+    // Wait for protected socket access to finish.
+    // Always acquire the session lock before the registry lock.
+    WorkerRegistryDetail::SessionLockGuard sessionGuard(
+        selectSessionLock(workerId)
+    );
+
     WorkerRegistryLockGuard guard(lock_);
 
     WorkerEntry** found =
@@ -377,6 +398,8 @@ bool WorkerRegistry::markDead(
     worker.workerSocket = INVALID_SOCKET;
 
     worker.currentRequestId = 0;
+
+    worker.currentReservationId = 0;
 
     // Do not remove the old queue token here.
     // The dispatcher will discard it after consuming

@@ -134,8 +134,12 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="AssignmentSenderTests.cpp" />
     <ClCompile Include="ConnectionHandoffTests.cpp" />
     <ClCompile Include="ConstantsTests.cpp" />
+    <ClCompile Include="DispatcherSystemIntegrationTests.cpp" />
+    <ClCompile Include="DispatcherTests.cpp" />
+    <ClCompile Include="DispatcherThreadTests.cpp" />
     <ClCompile Include="EnumsTests.cpp" />
     <ClCompile Include="HashMapTests.cpp" />
     <ClCompile Include="MessageBufferTests.cpp" />
@@ -144,11 +148,14 @@
     <ClCompile Include="NetworkIntegrationTests.cpp" />
     <ClCompile Include="PayloadCodecTests.cpp" />
     <ClCompile Include="PayloadTests.cpp" />
+    <ClCompile Include="PrioritySchedulerTests.cpp" />
     <ClCompile Include="ProtocolTests.cpp" />
     <ClCompile Include="QueueTests.cpp" />
     <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />
     <ClCompile Include="RegistrationServerTests.cpp" />
     <ClCompile Include="RequestEntryTests.cpp" />
+    <ClCompile Include="RequestRegistryAssignmentTests.cpp" />
+    <ClCompile Include="RequestRegistryDispatchTests.cpp" />
     <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />
     <ClCompile Include="SendUtilsTests.cpp" />
@@ -163,6 +170,8 @@
     <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
     <ClCompile Include="WorkerRegistrationTests.cpp" />
+    <ClCompile Include="WorkerRegistryDispatchTests.cpp" />
+    <ClCompile Include="WorkerRegistrySessionTests.cpp" />
     <ClCompile Include="WorkerRegistryTests.cpp" />
   </ItemGroup>
   <ItemGroup>
