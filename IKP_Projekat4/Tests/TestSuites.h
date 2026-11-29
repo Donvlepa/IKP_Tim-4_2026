@@ -102,3 +102,6 @@ void runWorkerRegistryDispatchTests();
 
 // Runs worker session protection tests.
 void runWorkerRegistrySessionTests();
+
+// Runs protected assignment sender tests.
+void runAssignmentSenderTests();

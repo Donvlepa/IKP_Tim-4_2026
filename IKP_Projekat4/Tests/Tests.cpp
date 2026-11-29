@@ -110,6 +110,9 @@ int main()
     std::cout << "\n[WORKER REGISTRY SESSION]\n";
     runWorkerRegistrySessionTests();
 
+    std::cout << "\n[ASSIGNMENT SENDER]\n";
+    runAssignmentSenderTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

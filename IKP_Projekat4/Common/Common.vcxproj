@@ -135,6 +135,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="AssignmentSender.h" />
     <ClInclude Include="ConnectionContext.h" />
     <ClInclude Include="ConnectionHandoff.h" />
     <ClInclude Include="Constants.h" />
@@ -165,6 +166,7 @@
     <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AssignmentSender.cpp" />
     <ClCompile Include="Common.cpp" />
     <ClCompile Include="ConnectionContext.cpp" />
     <ClCompile Include="ConnectionHandoff.cpp" />
