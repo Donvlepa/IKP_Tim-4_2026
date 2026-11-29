@@ -1,3 +1,4 @@
+
 #include <winsock2.h>
 #include <Windows.h>
 
@@ -9,6 +10,7 @@
 #include "TwrReceiver.h"
 #include "RequestRegistry.h"
 #include "WorkerRegistry.h"
+#include "DispatcherThread.h"
 #include "Constants.h"
 
 namespace
@@ -24,13 +26,12 @@ namespace
         {
         case CTRL_C_EVENT:
         case CTRL_BREAK_EVENT:
-        {
             InterlockedExchange(
-                &shutdownRequested, 1
+                &shutdownRequested,
+                1
             );
 
             return TRUE;
-        }
 
         default:
             return FALSE;
@@ -102,10 +103,31 @@ namespace
             current.lastError;
     }
 
-    // Prints receiver and registry statistics.
+    // Detects relevant changes in TD statistics.
+    bool tdStatisticsChanged(
+        const DispatcherStatistics& previous,
+        const DispatcherStatistics& current
+    )
+    {
+        return
+            previous.running !=
+            current.running ||
+
+            previous.successfulAssignments !=
+            current.successfulAssignments ||
+
+            previous.retryCycles !=
+            current.retryCycles ||
+
+            previous.lastError !=
+            current.lastError;
+    }
+
+    // Prints receiver, dispatcher and registry statistics.
     void printStatistics(
         const TurStatistics& tur,
         const TwrStatistics& twr,
+        const DispatcherStatistics& td,
         RequestRegistry& requests,
         WorkerRegistry& workers
     )
@@ -132,6 +154,9 @@ namespace
             << "Rejected connections: "
             << tur.rejectedConnections << "\n"
 
+            << "Last error: "
+            << tur.lastError << "\n"
+
             << "\n[TWR]\n"
 
             << "Active worker connections: "
@@ -151,6 +176,42 @@ namespace
 
             << "Observed results: "
             << twr.observedResults << "\n"
+
+            << "Last error: "
+            << twr.lastError << "\n"
+
+            << "\n[TD]\n"
+
+            << "Running: "
+            << (td.running ? "YES" : "NO")
+            << "\n"
+
+            << "Successful assignments: "
+            << td.successfulAssignments << "\n"
+
+            << "Idle cycles: "
+            << td.idleCycles << "\n"
+
+            << "Retry cycles: "
+            << td.retryCycles << "\n"
+
+            << "Request waits: "
+            << td.requestWaits << "\n"
+
+            << "Worker waits: "
+            << td.workerWaits << "\n"
+
+            << "Total ASSIGN bytes sent: "
+            << td.totalBytesSent << "\n"
+
+            << "HIGH counter: "
+            << td.highCount << "\n"
+
+            << "MEDIUM counter: "
+            << td.mediumCount << "\n"
+
+            << "Last error: "
+            << td.lastError << "\n"
 
             << "\n[REQUEST REGISTRY]\n"
 
@@ -175,15 +236,94 @@ namespace
             << workers.size() << "\n"
 
             << "Active workers: "
-            << workers.getActiveWorkerCount() << "\n"
+            << workers.getActiveWorkerCount()
+            << "\n"
 
             << "Free workers: "
-            << workers.getFreeWorkerCount() << "\n"
+            << workers.getFreeWorkerCount()
+            << "\n"
 
             << "Free Worker Queue items: "
-            << workers.getFreeQueueSize() << "\n"
+            << workers.getFreeQueueSize()
+            << "\n"
 
             << "================================\n";
+    }
+
+    // Reports a component shutdown result.
+    void reportStopResult(
+        const char* component,
+        int result,
+        int& exitCode
+    )
+    {
+        if (result != 0)
+        {
+            std::cerr
+                << "[ERROR] "
+                << component
+                << " shutdown failed."
+                << " Error: "
+                << result << "\n";
+
+            exitCode = 1;
+        }
+        else
+        {
+            std::cout
+                << "[LB] "
+                << component
+                << " thread stopped.\n";
+        }
+    }
+
+    // Stops all threads before shared resources are destroyed.
+    int stopSystem(
+        TurReceiver& tur,
+        TwrReceiver& twr,
+        DispatcherThread& td,
+        ConnectionHandoff& handoff
+    )
+    {
+        int exitCode = 0;
+
+        // Stop dispatching before worker sockets are closed.
+        std::cout
+            << "[LB] Stopping TD thread...\n";
+
+        reportStopResult(
+            "TD",
+            td.stop(),
+            exitCode
+        );
+
+        // Stop accepting new connections and requests.
+        std::cout
+            << "[LB] Stopping TUR thread...\n";
+
+        reportStopResult(
+            "TUR",
+            tur.stop(),
+            exitCode
+        );
+
+        // Prevent additional connection handoffs.
+        handoff.seal();
+
+        std::cout
+            << "[LB] Connection handoff sealed.\n";
+
+        // Close worker connections and drain pending handoffs.
+        std::cout
+            << "[LB] Stopping TWR thread...\n";
+
+        reportStopResult(
+            "TWR",
+            twr.stop(),
+            exitCode
+        );
+
+        return exitCode;
     }
 
     // Runs the load balancer subsystem.
@@ -225,7 +365,7 @@ namespace
             << "[LB] Free Worker Queue initialized.\n"
             << "[LB] semFreeWorkers initialized.\n";
 
-        // Shared resources must outlive both receivers.
+        // Shared resources must outlive all worker threads.
         ConnectionHandoff handoff;
 
         TurReceiver tur(
@@ -238,14 +378,20 @@ namespace
             workerRegistry
         );
 
-        // STEP 2: Start the worker receiver.
+        DispatcherThread td(
+            requestRegistry,
+            workerRegistry
+        );
+
+        // STEP 2: Start TWR.
         int result = twr.start();
 
         if (result != 0)
         {
             std::cerr
                 << "[ERROR] TWR startup failed."
-                << " Error: " << result << "\n";
+                << " Error: "
+                << result << "\n";
 
             return 1;
         }
@@ -253,7 +399,7 @@ namespace
         std::cout
             << "[LB] TWR thread started successfully.\n";
 
-        // STEP 3: Start the user receiver and listener.
+        // STEP 3: Start TUR and the TCP listener.
         result = tur.start(
             "0.0.0.0",
             Constants::SERVER_PORT
@@ -263,26 +409,44 @@ namespace
         {
             std::cerr
                 << "[ERROR] TUR startup failed."
-                << " Error: " << result << "\n";
+                << " Error: "
+                << result << "\n";
 
-            handoff.seal();
-
-            const int cleanupResult =
-                twr.stop();
-
-            if (cleanupResult != 0)
-            {
-                std::cerr
-                    << "[ERROR] TWR cleanup failed."
-                    << " Error: "
-                    << cleanupResult << "\n";
-            }
+            stopSystem(
+                tur,
+                twr,
+                td,
+                handoff
+            );
 
             return 1;
         }
 
         std::cout
-            << "[LB] TUR thread started successfully.\n"
+            << "[LB] TUR thread started successfully.\n";
+
+        // STEP 4: Start the dispatcher thread.
+        result = td.start();
+
+        if (result != 0)
+        {
+            std::cerr
+                << "[ERROR] TD startup failed."
+                << " Error: "
+                << result << "\n";
+
+            stopSystem(
+                tur,
+                twr,
+                td,
+                handoff
+            );
+
+            return 1;
+        }
+
+        std::cout
+            << "[LB] TD thread started successfully.\n"
 
             << "[LB] Listening on port "
             << tur.getPort() << ".\n"
@@ -296,6 +460,8 @@ namespace
             << "[LB] Maximum stored requests: "
             << RequestRegistry::MAX_REQUESTS << "\n"
 
+            << "[LB] Priority scheduling enabled.\n"
+
             << "[LB] Server is running.\n"
 
             << "[LB] Press Ctrl+C to stop the server.\n";
@@ -308,14 +474,18 @@ namespace
         TwrStatistics previousTwr =
             twr.getStatistics();
 
+        DispatcherStatistics previousTd =
+            td.getStatistics();
+
         printStatistics(
             previousTur,
             previousTwr,
+            previousTd,
             requestRegistry,
             workerRegistry
         );
 
-        // STEP 4: Monitor receiver and registry health.
+        // STEP 5: Monitor system health.
         while (!isShutdownRequested())
         {
             const TurStatistics currentTur =
@@ -324,14 +494,25 @@ namespace
             const TwrStatistics currentTwr =
                 twr.getStatistics();
 
+            const DispatcherStatistics currentTd =
+                td.getStatistics();
+
             if (turStatisticsChanged(
-                previousTur, currentTur) ||
+                previousTur,
+                currentTur) ||
+
                 twrStatisticsChanged(
-                    previousTwr, currentTwr))
+                    previousTwr,
+                    currentTwr) ||
+
+                tdStatisticsChanged(
+                    previousTd,
+                    currentTd))
             {
                 printStatistics(
                     currentTur,
                     currentTwr,
+                    currentTd,
                     requestRegistry,
                     workerRegistry
                 );
@@ -339,6 +520,8 @@ namespace
                 previousTur = currentTur;
 
                 previousTwr = currentTwr;
+
+                previousTd = currentTd;
             }
 
             if (currentTur.lastError != 0)
@@ -346,7 +529,8 @@ namespace
                 std::cerr
                     << "[ERROR] TUR internal failure."
                     << " Error: "
-                    << currentTur.lastError << "\n";
+                    << currentTur.lastError
+                    << "\n";
 
                 exitCode = 1;
 
@@ -358,7 +542,22 @@ namespace
                 std::cerr
                     << "[ERROR] TWR internal failure."
                     << " Error: "
-                    << currentTwr.lastError << "\n";
+                    << currentTwr.lastError
+                    << "\n";
+
+                exitCode = 1;
+
+                break;
+            }
+
+            if (currentTd.lastError != 0 ||
+                !currentTd.running)
+            {
+                std::cerr
+                    << "[ERROR] TD internal failure."
+                    << " Error: "
+                    << currentTd.lastError
+                    << "\n";
 
                 exitCode = 1;
 
@@ -401,56 +600,21 @@ namespace
         std::cout
             << "\n[LB] Shutdown requested.\n";
 
-        // STEP 5: Stop accepting new connections.
-        std::cout
-            << "[LB] Stopping TUR thread...\n";
-
-        result = tur.stop();
-
-        if (result != 0)
+        // STEP 6: Stop all system threads.
+        if (stopSystem(
+            tur,
+            twr,
+            td,
+            handoff) != 0)
         {
-            std::cerr
-                << "[ERROR] TUR shutdown failed."
-                << " Error: " << result << "\n";
-
             exitCode = 1;
         }
-        else
-        {
-            std::cout
-                << "[LB] TUR thread stopped.\n";
-        }
 
-        // STEP 6: Prevent further worker handoffs.
-        handoff.seal();
-
-        std::cout
-            << "[LB] Connection handoff sealed.\n";
-
-        // STEP 7: Stop worker reception.
-        std::cout
-            << "[LB] Stopping TWR thread...\n";
-
-        result = twr.stop();
-
-        if (result != 0)
-        {
-            std::cerr
-                << "[ERROR] TWR shutdown failed."
-                << " Error: " << result << "\n";
-
-            exitCode = 1;
-        }
-        else
-        {
-            std::cout
-                << "[LB] TWR thread stopped.\n";
-        }
-
-        // STEP 8: Print final statistics.
+        // STEP 7: Print final statistics.
         printStatistics(
             tur.getStatistics(),
             twr.getStatistics(),
+            td.getStatistics(),
             requestRegistry,
             workerRegistry
         );
@@ -486,8 +650,8 @@ namespace
 
             << "[LB] Registry and queue resources will be released.\n";
 
-        // Receivers are destroyed before shared registries.
-        // All resources are released before WSACleanup.
+        // All threads are destroyed before shared registries.
+        // All system resources are released before WSACleanup.
         return exitCode;
     }
 }
@@ -507,7 +671,8 @@ int main()
     {
         std::cerr
             << "[ERROR] Winsock initialization failed."
-            << " Error: " << result << "\n";
+            << " Error: "
+            << result << "\n";
 
         return 1;
     }
@@ -521,7 +686,8 @@ int main()
     {
         std::cerr
             << "[ERROR] Console handler registration failed."
-            << " Error: " << GetLastError() << "\n";
+            << " Error: "
+            << GetLastError() << "\n";
 
         return 1;
     }
@@ -534,7 +700,8 @@ int main()
     {
         std::cerr
             << "[ERROR] Winsock cleanup failed."
-            << " Error: " << result << "\n";
+            << " Error: "
+            << result << "\n";
 
         exitCode = 1;
     }

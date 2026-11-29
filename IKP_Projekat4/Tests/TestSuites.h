@@ -111,3 +111,6 @@ void runDispatcherTests();
 
 // Runs dispatcher thread tests.
 void runDispatcherThreadTests();
+
+// Runs complete dispatcher system integration tests.
+void runDispatcherSystemIntegrationTests();

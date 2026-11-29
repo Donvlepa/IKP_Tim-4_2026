@@ -119,6 +119,9 @@ int main()
     std::cout << "\n[DISPATCHER THREAD]\n";
     runDispatcherThreadTests();
 
+    std::cout << "\n[DISPATCHER SYSTEM INTEGRATION]\n";
+    runDispatcherSystemIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

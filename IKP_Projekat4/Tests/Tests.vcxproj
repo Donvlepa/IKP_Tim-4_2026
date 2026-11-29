@@ -137,6 +137,7 @@
     <ClCompile Include="AssignmentSenderTests.cpp" />
     <ClCompile Include="ConnectionHandoffTests.cpp" />
     <ClCompile Include="ConstantsTests.cpp" />
+    <ClCompile Include="DispatcherSystemIntegrationTests.cpp" />
     <ClCompile Include="DispatcherTests.cpp" />
     <ClCompile Include="DispatcherThreadTests.cpp" />
     <ClCompile Include="EnumsTests.cpp" />
