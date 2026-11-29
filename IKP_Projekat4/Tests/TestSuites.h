@@ -90,3 +90,6 @@ void runReceiverSystemIntegrationTests();
 
 // Runs priority scheduler tests.
 void runPrioritySchedulerTests();
+
+// Runs request dispatcher reservation tests.
+void runRequestRegistryDispatchTests();

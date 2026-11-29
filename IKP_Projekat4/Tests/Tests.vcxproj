@@ -150,6 +150,7 @@
     <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />
     <ClCompile Include="RegistrationServerTests.cpp" />
     <ClCompile Include="RequestEntryTests.cpp" />
+    <ClCompile Include="RequestRegistryDispatchTests.cpp" />
     <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />
     <ClCompile Include="SendUtilsTests.cpp" />

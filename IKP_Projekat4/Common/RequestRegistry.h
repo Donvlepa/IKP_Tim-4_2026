@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <winsock2.h>
@@ -10,6 +11,7 @@
 #include "Queue.h"
 #include "RequestEntry.h"
 #include "Payloads.h"
+#include "PriorityScheduler.h"
 
 // Contains a safe copy of registered request metadata.
 struct RegisteredRequestInfo
@@ -32,6 +34,19 @@ struct RegisteredRequestInfo
     bool responseSent = false;
 
     uint32_t dataSize = 0;
+};
+
+// Describes a request reserved by the dispatcher.
+struct RequestReservation
+{
+    uint64_t lbRequestId = 0;
+
+    Priority priority = Priority::LOW;
+
+    PriorityQueueState queuesBefore
+    {
+        false, false, false
+    };
 };
 
 // Owns request entries, priority queues and the request semaphore.
@@ -93,6 +108,21 @@ public:
         uint64_t& lbRequestId
     ) noexcept;
 
+    // Waits for a request signal and reserves a queue head.
+    // Only the dispatcher may own a request reservation.
+    // Returns zero on success.
+    // Leaves the output unchanged on failure.
+    int reserveNext(
+        const PriorityScheduler& scheduler,
+        RequestReservation& reservation,
+        DWORD timeoutMs = 0
+    ) noexcept;
+
+    // Cancels the current reservation and restores its signal.
+    int cancelReservation(
+        uint64_t lbRequestId
+    ) noexcept;
+
     std::size_t size() noexcept;
 
     std::size_t getQueueSize(
@@ -130,8 +160,15 @@ private:
 
     int fatalError_;
 
+    // Zero means that no request is currently reserved.
+    uint64_t reservedRequestId_ = 0;
+
     // Selects the queue associated with a priority.
     Queue<uint64_t>* selectQueue(
         Priority priority
     ) noexcept;
+
+    // Restores one semaphore signal.
+    // The registry lock must already be held.
+    int restoreRequestSignalLocked() noexcept;
 };

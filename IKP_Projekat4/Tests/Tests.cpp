@@ -98,6 +98,9 @@ int main()
     std::cout << "\n[PRIORITY SCHEDULER]\n";
     runPrioritySchedulerTests();
 
+    std::cout << "\n[REQUEST REGISTRY DISPATCH]\n";
+    runRequestRegistryDispatchTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

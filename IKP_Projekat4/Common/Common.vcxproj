@@ -182,6 +182,7 @@
     <ClCompile Include="RegistrationServer.cpp" />
     <ClCompile Include="RequestEntry.cpp" />
     <ClCompile Include="RequestRegistry.cpp" />
+    <ClCompile Include="RequestRegistryDispatch.cpp" />
     <ClCompile Include="SendUtils.cpp" />
     <ClCompile Include="SocketUtils.cpp" />
     <ClCompile Include="TcpClient.cpp" />
