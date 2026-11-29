@@ -93,3 +93,6 @@ void runPrioritySchedulerTests();
 
 // Runs request dispatcher reservation tests.
 void runRequestRegistryDispatchTests();
+
+// Runs request assignment and requeue tests.
+void runRequestRegistryAssignmentTests();

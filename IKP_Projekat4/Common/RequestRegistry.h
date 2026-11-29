@@ -49,6 +49,23 @@ struct RequestReservation
     };
 };
 
+// Describes a started request assignment.
+struct RequestAssignment
+{
+    uint64_t lbRequestId = 0;
+
+    uint64_t attemptId = 0;
+
+    uint64_t workerId = 0;
+
+    Priority priority = Priority::LOW;
+
+    PriorityQueueState queuesAfter
+    {
+        false, false, false
+    };
+};
+
 // Owns request entries, priority queues and the request semaphore.
 class RequestRegistry
 {
@@ -121,6 +138,25 @@ public:
     // Cancels the current reservation and restores its signal.
     int cancelReservation(
         uint64_t lbRequestId
+    ) noexcept;
+
+    // Removes a reserved request from its queue and starts
+    // a new assignment attempt.
+    // The dispatcher must already own a worker reservation.
+    // Leaves the output unchanged on failure.
+    // On failure the request reservation remains active.
+    int startAssignment(
+        uint64_t lbRequestId,
+        uint64_t workerId,
+        RequestAssignment& assignment
+    ) noexcept;
+
+    // Returns an active assignment to the front of its queue.
+    // Validates the request, worker and attempt identifiers.
+    int requeueAssignment(
+        uint64_t lbRequestId,
+        uint64_t workerId,
+        uint64_t attemptId
     ) noexcept;
 
     std::size_t size() noexcept;
