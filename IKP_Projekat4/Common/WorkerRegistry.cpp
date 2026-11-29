@@ -1,3 +1,4 @@
+
 #include "pch.h"
 
 #include <winsock2.h>
@@ -169,8 +170,12 @@ int WorkerRegistry::registerWorker(
     }
 
     // STEP 3: Check capacity and identifier availability.
+    const std::size_t busyWorkers =
+        activeWorkers_ - freeWorkerCount_;
+
+    // Reserve queue capacity for workers that are currently busy.
     if (nextSessionId_ == 0 ||
-        freeWorkers_.size() >= maxQueueItems_)
+        freeWorkers_.size() + busyWorkers >= maxQueueItems_)
     {
         return WSAENOBUFS;
     }
@@ -198,6 +203,8 @@ int WorkerRegistry::registerWorker(
     newState.lastHeartbeatMs = heartbeatTimeMs;
 
     newState.currentRequestId = 0;
+
+    newState.currentReservationId = 0;
 
     // Allocate a record only for a new worker identifier.
     if (isNewWorker)
@@ -249,7 +256,7 @@ int WorkerRegistry::registerWorker(
 
     sessionId = newSessionId;
 
-    // STEP 7: Notify the future dispatcher.
+    // STEP 7: Notify the dispatcher.
     if (!ReleaseSemaphore(
         semFreeWorkers_,
         1,
@@ -377,6 +384,8 @@ bool WorkerRegistry::markDead(
     worker.workerSocket = INVALID_SOCKET;
 
     worker.currentRequestId = 0;
+
+    worker.currentReservationId = 0;
 
     // Do not remove the old queue token here.
     // The dispatcher will discard it after consuming

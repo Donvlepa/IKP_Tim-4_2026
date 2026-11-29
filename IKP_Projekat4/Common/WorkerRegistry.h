@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <winsock2.h>
@@ -15,6 +16,18 @@ struct FreeWorkerToken
 {
     uint64_t workerId = 0;
     uint64_t sessionId = 0;
+};
+
+// Identifies a specific worker reservation.
+struct WorkerReservation
+{
+    uint64_t workerId = 0;
+
+    uint64_t sessionId = 0;
+
+    uint64_t requestId = 0;
+
+    uint64_t reservationId = 0;
 };
 
 // Owns worker records, the free worker queue and its semaphore.
@@ -86,11 +99,25 @@ public:
         const FreeWorkerToken& token
     ) noexcept;
 
+    // Reserves a free worker for the specified request.
+    // Discards stale queue tokens.
+    // Leaves the output unchanged on failure.
+    int reserveFreeWorker(
+        uint64_t requestId,
+        WorkerReservation& reservation,
+        DWORD timeoutMs = 0
+    ) noexcept;
+
+    // Releases a matching worker reservation.
+    // Appends the worker to the end of the free queue.
+    int releaseReservation(
+        const WorkerReservation& reservation
+    ) noexcept;
+
     // Returns the total number of records, including DEAD workers.
     std::size_t size() noexcept;
 
     std::size_t getActiveWorkerCount() noexcept;
-
     std::size_t getFreeWorkerCount() noexcept;
 
     // Returns the physical queue size, including stale tokens.
@@ -119,4 +146,10 @@ private:
     uint64_t nextSessionId_;
 
     int fatalError_;
+
+    // Generates unique worker reservation identifiers.
+    uint64_t nextReservationId_ = 1;
+
+    // Restores a semaphore signal while holding the registry lock.
+    int restoreFreeWorkerSignalLocked() noexcept;
 };

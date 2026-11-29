@@ -192,6 +192,7 @@
     <ClCompile Include="TwrReceiver.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />
+    <ClCompile Include="WorkerRegistryDispatch.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

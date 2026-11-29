@@ -96,3 +96,6 @@ void runRequestRegistryDispatchTests();
 
 // Runs request assignment and requeue tests.
 void runRequestRegistryAssignmentTests();
+
+// Runs worker dispatcher reservation tests.
+void runWorkerRegistryDispatchTests();
