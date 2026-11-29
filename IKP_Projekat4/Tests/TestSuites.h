@@ -99,3 +99,6 @@ void runRequestRegistryAssignmentTests();
 
 // Runs worker dispatcher reservation tests.
 void runWorkerRegistryDispatchTests();
+
+// Runs worker session protection tests.
+void runWorkerRegistrySessionTests();

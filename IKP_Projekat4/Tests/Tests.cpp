@@ -107,6 +107,9 @@ int main()
     std::cout << "\n[WORKER REGISTRY DISPATCH]\n";
     runWorkerRegistryDispatchTests();
 
+    std::cout << "\n[WORKER REGISTRY SESSION]\n";
+    runWorkerRegistrySessionTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

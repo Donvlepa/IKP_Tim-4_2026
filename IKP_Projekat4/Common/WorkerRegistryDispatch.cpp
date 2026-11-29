@@ -268,6 +268,12 @@ int WorkerRegistry::releaseReservation(
         return WSAEINVAL;
     }
 
+    // Prevent reassignment while the socket is being used.
+    // Always acquire the session lock before the registry lock.
+    WorkerRegistryDetail::SessionLockGuard sessionGuard(
+        selectSessionLock(reservation.workerId)
+    );
+
     WorkerRegistryLockGuard guard(lock_);
 
     if (fatalError_ != 0)

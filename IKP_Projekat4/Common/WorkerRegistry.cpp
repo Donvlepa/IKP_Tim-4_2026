@@ -40,7 +40,7 @@ namespace
     };
 }
 
-// Initializes the worker registry and semaphore.
+// Initializes the worker registry and synchronization resources.
 WorkerRegistry::WorkerRegistry(
     std::size_t maxWorkers,
     std::size_t maxQueueItems
@@ -55,6 +55,14 @@ WorkerRegistry::WorkerRegistry(
     fatalError_(0)
 {
     InitializeCriticalSection(&lock_);
+
+    // Initialize all worker session locks.
+    for (std::size_t i = 0;
+        i < SESSION_LOCK_COUNT;
+        ++i)
+    {
+        InitializeSRWLock(&sessionLocks_[i]);
+    }
 
     if (maxWorkers_ == 0 ||
         maxWorkers_ > MAX_WORKER_RECORDS ||
@@ -84,7 +92,7 @@ WorkerRegistry::WorkerRegistry(
 }
 
 // Releases owned worker records and synchronization resources.
-// All external threads must already be stopped.
+// All external threads and send leases must already be stopped.
 WorkerRegistry::~WorkerRegistry() noexcept
 {
     registry_.forEach(
@@ -348,6 +356,12 @@ bool WorkerRegistry::markDead(
     {
         return false;
     }
+
+    // Wait for protected socket access to finish.
+    // Always acquire the session lock before the registry lock.
+    WorkerRegistryDetail::SessionLockGuard sessionGuard(
+        selectSessionLock(workerId)
+    );
 
     WorkerRegistryLockGuard guard(lock_);
 

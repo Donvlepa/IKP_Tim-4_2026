@@ -22,12 +22,143 @@ struct FreeWorkerToken
 struct WorkerReservation
 {
     uint64_t workerId = 0;
-
     uint64_t sessionId = 0;
-
     uint64_t requestId = 0;
-
     uint64_t reservationId = 0;
+};
+
+namespace WorkerRegistryDetail
+{
+    // Owns an exclusive session lock on the calling thread.
+    class SessionLockGuard
+    {
+    public:
+        SessionLockGuard() noexcept = default;
+
+        explicit SessionLockGuard(
+            SRWLOCK& lock
+        ) noexcept
+        {
+            acquire(lock);
+        }
+
+        ~SessionLockGuard() noexcept
+        {
+            release();
+        }
+
+        SessionLockGuard(
+            const SessionLockGuard&
+        ) = delete;
+
+        SessionLockGuard& operator=(
+            const SessionLockGuard&
+            ) = delete;
+
+        SessionLockGuard(
+            SessionLockGuard&&
+        ) = delete;
+
+        SessionLockGuard& operator=(
+            SessionLockGuard&&
+            ) = delete;
+
+        bool acquire(SRWLOCK& lock) noexcept
+        {
+            if (lock_ != nullptr)
+            {
+                return false;
+            }
+
+            AcquireSRWLockExclusive(&lock);
+
+            lock_ = &lock;
+
+            return true;
+        }
+
+        void release() noexcept
+        {
+            if (lock_ != nullptr)
+            {
+                SRWLOCK* acquiredLock = lock_;
+
+                lock_ = nullptr;
+
+                ReleaseSRWLockExclusive(
+                    acquiredLock
+                );
+            }
+        }
+
+        bool isLocked() const noexcept
+        {
+            return lock_ != nullptr;
+        }
+
+    private:
+        SRWLOCK* lock_ = nullptr;
+    };
+}
+
+class WorkerRegistry;
+
+// Protects a borrowed worker socket against session invalidation.
+// The lease must be acquired and released on the same thread.
+// The worker registry must outlive the lease.
+class WorkerSendLease
+{
+public:
+    WorkerSendLease() noexcept = default;
+
+    ~WorkerSendLease() noexcept
+    {
+        release();
+    }
+
+    WorkerSendLease(
+        const WorkerSendLease&
+    ) = delete;
+
+    WorkerSendLease& operator=(
+        const WorkerSendLease&
+        ) = delete;
+
+    WorkerSendLease(
+        WorkerSendLease&&
+    ) = delete;
+
+    WorkerSendLease& operator=(
+        WorkerSendLease&&
+        ) = delete;
+
+    // Checks whether the lease currently protects a socket.
+    bool isActive() const noexcept
+    {
+        return guard_.isLocked() &&
+            socket_ != INVALID_SOCKET;
+    }
+
+    // Returns a borrowed socket valid only during the lease.
+    SOCKET getSocket() const noexcept
+    {
+        return socket_;
+    }
+
+    // Releases socket access and the session lock.
+    void release() noexcept
+    {
+        socket_ = INVALID_SOCKET;
+
+        guard_.release();
+    }
+
+private:
+    friend class WorkerRegistry;
+
+    WorkerRegistryDetail::SessionLockGuard guard_;
+
+    SOCKET socket_ = INVALID_SOCKET;
 };
 
 // Owns worker records, the free worker queue and its semaphore.
@@ -81,6 +212,7 @@ public:
     ) noexcept;
 
     // Marks the matching active session as DEAD.
+    // Waits for any active send lease to be released.
     // Returns its previous state for future recovery processing.
     bool markDead(
         uint64_t workerId,
@@ -110,14 +242,24 @@ public:
 
     // Releases a matching worker reservation.
     // Appends the worker to the end of the free queue.
+    // Waits for any active send lease to be released.
     int releaseReservation(
         const WorkerReservation& reservation
+    ) noexcept;
+
+    // Acquires protected socket access for a matching reservation.
+    // The output lease must be inactive.
+    // No registry lock is held when this operation returns.
+    int acquireSendLease(
+        const WorkerReservation& reservation,
+        WorkerSendLease& lease
     ) noexcept;
 
     // Returns the total number of records, including DEAD workers.
     std::size_t size() noexcept;
 
     std::size_t getActiveWorkerCount() noexcept;
+
     std::size_t getFreeWorkerCount() noexcept;
 
     // Returns the physical queue size, including stale tokens.
@@ -129,18 +271,24 @@ public:
     int getFatalError() noexcept;
 
 private:
+    static constexpr std::size_t SESSION_LOCK_COUNT = 64;
+
     HashMap<WorkerEntry*> registry_;
 
     Queue<FreeWorkerToken> freeWorkers_;
 
     CRITICAL_SECTION lock_;
 
+    SRWLOCK sessionLocks_[SESSION_LOCK_COUNT];
+
     HANDLE semFreeWorkers_;
 
     std::size_t maxWorkers_;
+
     std::size_t maxQueueItems_;
 
     std::size_t activeWorkers_;
+
     std::size_t freeWorkerCount_;
 
     uint64_t nextSessionId_;
@@ -149,6 +297,11 @@ private:
 
     // Generates unique worker reservation identifiers.
     uint64_t nextReservationId_ = 1;
+
+    // Returns the session lock associated with a worker ID.
+    SRWLOCK& selectSessionLock(
+        uint64_t workerId
+    ) noexcept;
 
     // Restores a semaphore signal while holding the registry lock.
     int restoreFreeWorkerSignalLocked() noexcept;
