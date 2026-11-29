@@ -140,6 +140,7 @@
     <ClInclude Include="ConnectionHandoff.h" />
     <ClInclude Include="Constants.h" />
     <ClInclude Include="Dispatcher.h" />
+    <ClInclude Include="DispatcherThread.h" />
     <ClInclude Include="Enums.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="HashMap.h" />
@@ -172,6 +173,7 @@
     <ClCompile Include="ConnectionContext.cpp" />
     <ClCompile Include="ConnectionHandoff.cpp" />
     <ClCompile Include="Dispatcher.cpp" />
+    <ClCompile Include="DispatcherThread.cpp" />
     <ClCompile Include="MessageBuffer.cpp" />
     <ClCompile Include="MessageIO.cpp" />
     <ClCompile Include="PayloadCodec.cpp" />

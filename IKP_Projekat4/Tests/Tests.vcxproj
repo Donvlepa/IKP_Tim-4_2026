@@ -138,6 +138,7 @@
     <ClCompile Include="ConnectionHandoffTests.cpp" />
     <ClCompile Include="ConstantsTests.cpp" />
     <ClCompile Include="DispatcherTests.cpp" />
+    <ClCompile Include="DispatcherThreadTests.cpp" />
     <ClCompile Include="EnumsTests.cpp" />
     <ClCompile Include="HashMapTests.cpp" />
     <ClCompile Include="MessageBufferTests.cpp" />

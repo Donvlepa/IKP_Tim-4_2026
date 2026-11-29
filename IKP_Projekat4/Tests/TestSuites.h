@@ -108,3 +108,6 @@ void runAssignmentSenderTests();
 
 // Runs dispatcher operation tests.
 void runDispatcherTests();
+
+// Runs dispatcher thread tests.
+void runDispatcherThreadTests();
