@@ -144,6 +144,7 @@
     <ClCompile Include="NetworkIntegrationTests.cpp" />
     <ClCompile Include="PayloadCodecTests.cpp" />
     <ClCompile Include="PayloadTests.cpp" />
+    <ClCompile Include="PrioritySchedulerTests.cpp" />
     <ClCompile Include="ProtocolTests.cpp" />
     <ClCompile Include="QueueTests.cpp" />
     <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />

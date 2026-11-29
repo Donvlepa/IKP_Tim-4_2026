@@ -1,3 +1,4 @@
+
 #include <iostream>
 #include "TestSuites.h"
 
@@ -93,6 +94,9 @@ int main()
 
     std::cout << "\n[RECEIVER SYSTEM INTEGRATION]\n";
     runReceiverSystemIntegrationTests();
+
+    std::cout << "\n[PRIORITY SCHEDULER]\n";
+    runPrioritySchedulerTests();
 
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";

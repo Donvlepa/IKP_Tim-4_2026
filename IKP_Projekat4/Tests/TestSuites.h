@@ -1,3 +1,4 @@
+
 #pragma once
 
 // Runs enumeration tests.
@@ -86,3 +87,6 @@ void runTwrWorkerIntegrationTests();
 
 // Runs complete receiver system integration tests.
 void runReceiverSystemIntegrationTests();
+
+// Runs priority scheduler tests.
+void runPrioritySchedulerTests();

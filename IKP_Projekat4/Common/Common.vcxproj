@@ -147,6 +147,7 @@
     <ClInclude Include="PayloadCodec.h" />
     <ClInclude Include="Payloads.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="PriorityScheduler.h" />
     <ClInclude Include="Protocol.h" />
     <ClInclude Include="Queue.h" />
     <ClInclude Include="RegistrationServer.h" />
@@ -176,6 +177,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="PriorityScheduler.cpp" />
     <ClCompile Include="Protocol.cpp" />
     <ClCompile Include="RegistrationServer.cpp" />
     <ClCompile Include="RequestEntry.cpp" />
