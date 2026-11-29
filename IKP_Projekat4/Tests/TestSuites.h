@@ -105,3 +105,6 @@ void runWorkerRegistrySessionTests();
 
 // Runs protected assignment sender tests.
 void runAssignmentSenderTests();
+
+// Runs dispatcher operation tests.
+void runDispatcherTests();
