@@ -1,4 +1,3 @@
-
 #pragma once
 
 // Runs enumeration tests.
@@ -114,3 +113,27 @@ void runDispatcherThreadTests();
 
 // Runs complete dispatcher system integration tests.
 void runDispatcherSystemIntegrationTests();
+
+// Runs deterministic request processing tests.
+void runRequestProcessorTests();
+
+// Runs worker processing thread tests.
+void runWorkerProcessingThreadTests();
+
+// Runs request registry completion tests.
+void runRequestRegistryCompletionTests();
+
+// Runs TWR result processing integration tests.
+void runTwrResultIntegrationTests();
+
+// Runs response queue and user session protection tests.
+void runRequestRegistryResponseTests();
+
+// Runs output thread tests.
+void runResponseThreadTests();
+
+// Runs user response receiver tests.
+void runUserResponseReceiverTests();
+
+// Runs complete request processing integration tests.
+void runRequestProcessingIntegrationTests();

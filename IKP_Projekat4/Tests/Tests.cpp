@@ -1,4 +1,3 @@
-
 #include <iostream>
 #include "TestSuites.h"
 
@@ -121,6 +120,30 @@ int main()
 
     std::cout << "\n[DISPATCHER SYSTEM INTEGRATION]\n";
     runDispatcherSystemIntegrationTests();
+
+    std::cout << "\n[REQUEST PROCESSOR]\n";
+    runRequestProcessorTests();
+
+    std::cout << "\n[WORKER PROCESSING THREAD]\n";
+    runWorkerProcessingThreadTests();
+
+    std::cout << "\n[REQUEST REGISTRY COMPLETION]\n";
+    runRequestRegistryCompletionTests();
+
+    std::cout << "\n[TWR RESULT INTEGRATION]\n";
+    runTwrResultIntegrationTests();
+
+    std::cout << "\n[REQUEST REGISTRY RESPONSE]\n";
+    runRequestRegistryResponseTests();
+
+    std::cout << "\n[RESPONSE THREAD]\n";
+    runResponseThreadTests();
+
+    std::cout << "\n[USER RESPONSE RECEIVER]\n";
+    runUserResponseReceiverTests();
+
+    std::cout << "\n[REQUEST PROCESSING INTEGRATION]\n";
+    runRequestProcessingIntegrationTests();
 
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
