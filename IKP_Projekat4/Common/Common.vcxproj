@@ -165,6 +165,7 @@
     <ClInclude Include="TcpListener.h" />
     <ClInclude Include="TurReceiver.h" />
     <ClInclude Include="TwrReceiver.h" />
+    <ClInclude Include="UserResponseReceiver.h" />
     <ClInclude Include="WinsockContext.h" />
     <ClInclude Include="WorkerEntry.h" />
     <ClInclude Include="WorkerProcessingThread.h" />
@@ -204,6 +205,7 @@
     <ClCompile Include="TurReceiver.cpp" />
     <ClCompile Include="TwrReceiver.cpp" />
     <ClCompile Include="TwrResultHandling.cpp" />
+    <ClCompile Include="UserResponseReceiver.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
     <ClCompile Include="WorkerProcessingThread.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />

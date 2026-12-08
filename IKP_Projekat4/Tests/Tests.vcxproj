@@ -172,6 +172,7 @@
     <ClCompile Include="TwrReceiverTests.cpp" />
     <ClCompile Include="TwrResultIntegrationTests.cpp" />
     <ClCompile Include="TwrWorkerIntegrationTests.cpp" />
+    <ClCompile Include="UserResponseReceiverTests.cpp" />
     <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
     <ClCompile Include="WorkerProcessingThreadTests.cpp" />

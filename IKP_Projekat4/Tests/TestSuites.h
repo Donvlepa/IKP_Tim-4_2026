@@ -131,3 +131,6 @@ void runRequestRegistryResponseTests();
 
 // Runs output thread tests.
 void runResponseThreadTests();
+
+// Runs user response receiver tests.
+void runUserResponseReceiverTests();
