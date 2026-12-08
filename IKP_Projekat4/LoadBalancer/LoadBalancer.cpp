@@ -1,4 +1,3 @@
-
 #include <winsock2.h>
 #include <Windows.h>
 
@@ -26,6 +25,7 @@ namespace
         {
         case CTRL_C_EVENT:
         case CTRL_BREAK_EVENT:
+
             InterlockedExchange(
                 &shutdownRequested,
                 1
@@ -34,6 +34,7 @@ namespace
             return TRUE;
 
         default:
+
             return FALSE;
         }
     }
@@ -98,6 +99,15 @@ namespace
 
             previous.observedResults !=
             current.observedResults ||
+
+            previous.acceptedResults !=
+            current.acceptedResults ||
+
+            previous.rejectedResults !=
+            current.rejectedResults ||
+
+            previous.releasedWorkers !=
+            current.releasedWorkers ||
 
             previous.lastError !=
             current.lastError;
@@ -176,6 +186,15 @@ namespace
 
             << "Observed results: "
             << twr.observedResults << "\n"
+
+            << "Accepted results: "
+            << twr.acceptedResults << "\n"
+
+            << "Rejected results: "
+            << twr.rejectedResults << "\n"
+
+            << "Released workers: "
+            << twr.releasedWorkers << "\n"
 
             << "Last error: "
             << twr.lastError << "\n"
@@ -277,7 +296,7 @@ namespace
         }
     }
 
-    // Stops all threads before shared resources are destroyed.
+    // Stops all threads before resource destruction.
     int stopSystem(
         TurReceiver& tur,
         TwrReceiver& twr,
@@ -287,7 +306,7 @@ namespace
     {
         int exitCode = 0;
 
-        // Stop dispatching before worker sockets are closed.
+        // Stop dispatching before closing worker sockets.
         std::cout
             << "[LB] Stopping TD thread...\n";
 
@@ -313,7 +332,7 @@ namespace
         std::cout
             << "[LB] Connection handoff sealed.\n";
 
-        // Close worker connections and drain pending handoffs.
+        // Close worker connections and pending handoffs.
         std::cout
             << "[LB] Stopping TWR thread...\n";
 
@@ -326,7 +345,7 @@ namespace
         return exitCode;
     }
 
-    // Runs the load balancer subsystem.
+    // Runs the Load Balancer subsystem.
     int runServer()
     {
         // STEP 1: Initialize shared registries.
@@ -365,7 +384,7 @@ namespace
             << "[LB] Free Worker Queue initialized.\n"
             << "[LB] semFreeWorkers initialized.\n";
 
-        // Shared resources must outlive all worker threads.
+        // Shared resources outlive all system threads.
         ConnectionHandoff handoff;
 
         TurReceiver tur(
@@ -373,9 +392,11 @@ namespace
             requestRegistry
         );
 
+        // Enable complete RESULT processing.
         TwrReceiver twr(
             handoff,
-            workerRegistry
+            workerRegistry,
+            requestRegistry
         );
 
         DispatcherThread td(
@@ -384,7 +405,8 @@ namespace
         );
 
         // STEP 2: Start TWR.
-        int result = twr.start();
+        int result =
+            twr.start();
 
         if (result != 0)
         {
@@ -425,8 +447,9 @@ namespace
         std::cout
             << "[LB] TUR thread started successfully.\n";
 
-        // STEP 4: Start the dispatcher thread.
-        result = td.start();
+        // STEP 4: Start TD.
+        result =
+            td.start();
 
         if (result != 0)
         {
@@ -452,15 +475,24 @@ namespace
             << tur.getPort() << ".\n"
 
             << "[LB] Maximum TUR connections: "
-            << TurReceiver::MAX_CONNECTIONS << "\n"
+            << TurReceiver::MAX_CONNECTIONS
+            << "\n"
 
             << "[LB] Maximum TWR workers: "
-            << TwrReceiver::MAX_WORKERS << "\n"
+            << TwrReceiver::MAX_WORKERS
+            << "\n"
 
             << "[LB] Maximum stored requests: "
-            << RequestRegistry::MAX_REQUESTS << "\n"
+            << RequestRegistry::MAX_REQUESTS
+            << "\n"
 
             << "[LB] Priority scheduling enabled.\n"
+
+            << "[LB] RESULT processing enabled.\n"
+
+            << "[LB] Automatic worker release enabled.\n"
+
+            << "[LB] RESPONSE delivery is not enabled yet.\n"
 
             << "[LB] Server is running.\n"
 
@@ -517,11 +549,14 @@ namespace
                     workerRegistry
                 );
 
-                previousTur = currentTur;
+                previousTur =
+                    currentTur;
 
-                previousTwr = currentTwr;
+                previousTwr =
+                    currentTwr;
 
-                previousTd = currentTd;
+                previousTd =
+                    currentTd;
             }
 
             if (currentTur.lastError != 0)
@@ -600,7 +635,7 @@ namespace
         std::cout
             << "\n[LB] Shutdown requested.\n";
 
-        // STEP 6: Stop all system threads.
+        // STEP 6: Stop system threads.
         if (stopSystem(
             tur,
             twr,
@@ -650,8 +685,6 @@ namespace
 
             << "[LB] Registry and queue resources will be released.\n";
 
-        // All threads are destroyed before shared registries.
-        // All system resources are released before WSACleanup.
         return exitCode;
     }
 }
@@ -665,7 +698,8 @@ int main()
 
     WinsockContext winsock;
 
-    int result = winsock.initialize();
+    int result =
+        winsock.initialize();
 
     if (result != 0)
     {
@@ -692,9 +726,11 @@ int main()
         return 1;
     }
 
-    int exitCode = runServer();
+    int exitCode =
+        runServer();
 
-    result = winsock.cleanup();
+    result =
+        winsock.cleanup();
 
     if (result != 0)
     {

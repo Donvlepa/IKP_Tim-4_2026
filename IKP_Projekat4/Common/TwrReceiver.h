@@ -9,6 +9,7 @@
 #include "ConnectionContext.h"
 #include "ConnectionHandoff.h"
 #include "WorkerRegistry.h"
+#include "RequestRegistry.h"
 
 // Contains diagnostic information about an active worker.
 struct TwrWorkerInfo
@@ -25,7 +26,7 @@ struct TwrWorkerInfo
     uint64_t lastAttemptId = 0;
 };
 
-// Contains diagnostic statistics of the TWR thread.
+// Contains synchronized TWR statistics.
 struct TwrStatistics
 {
     std::size_t activeWorkers = 0;
@@ -37,6 +38,10 @@ struct TwrStatistics
     uint64_t observedHeartbeats = 0;
     uint64_t observedResults = 0;
 
+    uint64_t acceptedResults = 0;
+    uint64_t rejectedResults = 0;
+    uint64_t releasedWorkers = 0;
+
     int lastError = 0;
 };
 
@@ -47,15 +52,23 @@ public:
     static constexpr std::size_t MAX_WORKERS =
         FD_SETSIZE - 1;
 
-    // Diagnostic mode used by existing receiver tests.
+    // Diagnostic mode.
     explicit TwrReceiver(
         ConnectionHandoff& handoff
     ) noexcept;
 
-    // Production mode with a shared worker registry.
+    // Worker registry integration mode.
+    // RESULT messages are observed but not completed.
     TwrReceiver(
         ConnectionHandoff& handoff,
         WorkerRegistry& workerRegistry
+    ) noexcept;
+
+    // Production mode with complete RESULT processing.
+    TwrReceiver(
+        ConnectionHandoff& handoff,
+        WorkerRegistry& workerRegistry,
+        RequestRegistry& requestRegistry
     ) noexcept;
 
     ~TwrReceiver() noexcept;
@@ -63,12 +76,14 @@ public:
     TwrReceiver(const TwrReceiver&) = delete;
 
     TwrReceiver& operator=(
-        const TwrReceiver&) = delete;
+        const TwrReceiver&
+        ) = delete;
 
     TwrReceiver(TwrReceiver&&) = delete;
 
     TwrReceiver& operator=(
-        TwrReceiver&&) = delete;
+        TwrReceiver&&
+        ) = delete;
 
     int start();
 
@@ -91,8 +106,10 @@ private:
 
     ConnectionHandoff& handoff_;
 
-    // Borrowed registry; must outlive the receiver.
+    // Borrowed registries must outlive the receiver.
     WorkerRegistry* workerRegistry_;
+
+    RequestRegistry* requestRegistry_;
 
     WorkerSlot workers_[MAX_WORKERS];
 
@@ -100,6 +117,7 @@ private:
     uint64_t nextSessionId_;
 
     HANDLE stopEvent_;
+
     HANDLE thread_;
 
     TwrStatistics workingStatistics_;
@@ -120,7 +138,9 @@ private:
 
     void adoptConnections();
 
-    void processWorker(std::size_t index);
+    void processWorker(
+        std::size_t index
+    );
 
     // Registers the worker and assigns its session.
     int registerWorkerConnection(
@@ -131,6 +151,14 @@ private:
     // Updates the worker registry and diagnostic state.
     bool handleHeartbeat(
         WorkerSlot& worker
+    ) noexcept;
+
+    // Completes a valid result and releases its worker.
+    // Stale results are ignored without releasing workers.
+    // Returns a nonzero value on internal failure.
+    int handleResult(
+        WorkerSlot& worker,
+        const ResultPayload& result
     ) noexcept;
 
     void closeWorker(

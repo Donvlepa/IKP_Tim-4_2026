@@ -200,6 +200,7 @@
     <ClCompile Include="TcpListener.cpp" />
     <ClCompile Include="TurReceiver.cpp" />
     <ClCompile Include="TwrReceiver.cpp" />
+    <ClCompile Include="TwrResultHandling.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
     <ClCompile Include="WorkerProcessingThread.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />

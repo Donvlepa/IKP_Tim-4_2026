@@ -122,3 +122,6 @@ void runWorkerProcessingThreadTests();
 
 // Runs request registry completion tests.
 void runRequestRegistryCompletionTests();
+
+// Runs TWR result processing integration tests.
+void runTwrResultIntegrationTests();

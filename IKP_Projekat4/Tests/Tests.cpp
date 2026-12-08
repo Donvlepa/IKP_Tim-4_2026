@@ -130,6 +130,9 @@ int main()
     std::cout << "\n[REQUEST REGISTRY COMPLETION]\n";
     runRequestRegistryCompletionTests();
 
+    std::cout << "\n[TWR RESULT INTEGRATION]\n";
+    runTwrResultIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";
