@@ -161,6 +161,7 @@
     <ClCompile Include="RequestRegistryResponseTests.cpp" />
     <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />
+    <ClCompile Include="ResponseThreadTests.cpp" />
     <ClCompile Include="SendUtilsTests.cpp" />
     <ClCompile Include="SocketUtilsTests.cpp" />
     <ClCompile Include="TcpClientTests.cpp" />

@@ -10,6 +10,7 @@
 #include "RequestRegistry.h"
 #include "WorkerRegistry.h"
 #include "DispatcherThread.h"
+#include "ResponseThread.h"
 #include "Constants.h"
 
 namespace
@@ -133,11 +134,35 @@ namespace
             current.lastError;
     }
 
-    // Prints receiver, dispatcher and registry statistics.
+    // Detects relevant changes in TO statistics.
+    bool toStatisticsChanged(
+        const ResponseThreadStatistics& previous,
+        const ResponseThreadStatistics& current
+    )
+    {
+        return
+            previous.running !=
+            current.running ||
+
+            previous.sentResponses !=
+            current.sentResponses ||
+
+            previous.skippedResponses !=
+            current.skippedResponses ||
+
+            previous.failedResponses !=
+            current.failedResponses ||
+
+            previous.lastError !=
+            current.lastError;
+    }
+
+    // Prints subsystem and registry statistics.
     void printStatistics(
         const TurStatistics& tur,
         const TwrStatistics& twr,
         const DispatcherStatistics& td,
+        const ResponseThreadStatistics& to,
         RequestRegistry& requests,
         WorkerRegistry& workers
     )
@@ -232,6 +257,42 @@ namespace
             << "Last error: "
             << td.lastError << "\n"
 
+            << "\n[TO]\n"
+
+            << "Running: "
+            << (to.running ? "YES" : "NO")
+            << "\n"
+
+            << "Sent responses: "
+            << to.sentResponses << "\n"
+
+            << "Skipped disconnected responses: "
+            << to.skippedResponses << "\n"
+
+            << "Failed responses: "
+            << to.failedResponses << "\n"
+
+            << "Idle cycles: "
+            << to.idleCycles << "\n"
+
+            << "Total RESPONSE bytes sent: "
+            << to.totalBytesSent << "\n"
+
+            << "Last LB request ID: "
+            << to.lastResult.lbRequestId << "\n"
+
+            << "Last client request ID: "
+            << to.lastResult.clientRequestId << "\n"
+
+            << "Last user session ID: "
+            << to.lastResult.userSessionId << "\n"
+
+            << "Last transport error: "
+            << to.lastTransportError << "\n"
+
+            << "Last error: "
+            << to.lastError << "\n"
+
             << "\n[REQUEST REGISTRY]\n"
 
             << "Stored requests: "
@@ -248,6 +309,10 @@ namespace
             << "QL (LOW): "
             << requests.getQueueSize(
                 Priority::LOW) << "\n"
+
+            << "Response Queue items: "
+            << requests.getResponseQueueSize()
+            << "\n"
 
             << "\n[WORKER REGISTRY]\n"
 
@@ -297,16 +362,18 @@ namespace
     }
 
     // Stops all threads before resource destruction.
+    // Full request draining is implemented in phase 12.
     int stopSystem(
         TurReceiver& tur,
         TwrReceiver& twr,
         DispatcherThread& td,
+        ResponseThread& to,
         ConnectionHandoff& handoff
     )
     {
         int exitCode = 0;
 
-        // Stop dispatching before closing worker sockets.
+        // Stop dispatching before worker socket closure.
         std::cout
             << "[LB] Stopping TD thread...\n";
 
@@ -316,7 +383,17 @@ namespace
             exitCode
         );
 
-        // Stop accepting new connections and requests.
+        // Stop outgoing responses before user socket closure.
+        std::cout
+            << "[LB] Stopping TO thread...\n";
+
+        reportStopResult(
+            "TO",
+            to.stop(),
+            exitCode
+        );
+
+        // Stop accepting connections and requests.
         std::cout
             << "[LB] Stopping TUR thread...\n";
 
@@ -379,6 +456,8 @@ namespace
             << "[LB] Request Registry initialized.\n"
             << "[LB] Priority queues initialized.\n"
             << "[LB] semRequests initialized.\n"
+            << "[LB] Response Queue initialized.\n"
+            << "[LB] semResponses initialized.\n"
 
             << "[LB] Worker Registry initialized.\n"
             << "[LB] Free Worker Queue initialized.\n"
@@ -392,7 +471,6 @@ namespace
             requestRegistry
         );
 
-        // Enable complete RESULT processing.
         TwrReceiver twr(
             handoff,
             workerRegistry,
@@ -402,6 +480,10 @@ namespace
         DispatcherThread td(
             requestRegistry,
             workerRegistry
+        );
+
+        ResponseThread to(
+            requestRegistry
         );
 
         // STEP 2: Start TWR.
@@ -438,6 +520,7 @@ namespace
                 tur,
                 twr,
                 td,
+                to,
                 handoff
             );
 
@@ -447,7 +530,32 @@ namespace
         std::cout
             << "[LB] TUR thread started successfully.\n";
 
-        // STEP 4: Start TD.
+        // STEP 4: Start TO before request dispatching.
+        result =
+            to.start();
+
+        if (result != 0)
+        {
+            std::cerr
+                << "[ERROR] TO startup failed."
+                << " Error: "
+                << result << "\n";
+
+            stopSystem(
+                tur,
+                twr,
+                td,
+                to,
+                handoff
+            );
+
+            return 1;
+        }
+
+        std::cout
+            << "[LB] TO thread started successfully.\n";
+
+        // STEP 5: Start TD.
         result =
             td.start();
 
@@ -462,6 +570,7 @@ namespace
                 tur,
                 twr,
                 td,
+                to,
                 handoff
             );
 
@@ -487,15 +596,11 @@ namespace
             << "\n"
 
             << "[LB] Priority scheduling enabled.\n"
-
             << "[LB] RESULT processing enabled.\n"
-
             << "[LB] Automatic worker release enabled.\n"
-
-            << "[LB] RESPONSE delivery is not enabled yet.\n"
+            << "[LB] RESPONSE delivery enabled.\n"
 
             << "[LB] Server is running.\n"
-
             << "[LB] Press Ctrl+C to stop the server.\n";
 
         int exitCode = 0;
@@ -509,15 +614,19 @@ namespace
         DispatcherStatistics previousTd =
             td.getStatistics();
 
+        ResponseThreadStatistics previousTo =
+            to.getStatistics();
+
         printStatistics(
             previousTur,
             previousTwr,
             previousTd,
+            previousTo,
             requestRegistry,
             workerRegistry
         );
 
-        // STEP 5: Monitor system health.
+        // STEP 6: Monitor system health.
         while (!isShutdownRequested())
         {
             const TurStatistics currentTur =
@@ -529,6 +638,9 @@ namespace
             const DispatcherStatistics currentTd =
                 td.getStatistics();
 
+            const ResponseThreadStatistics currentTo =
+                to.getStatistics();
+
             if (turStatisticsChanged(
                 previousTur,
                 currentTur) ||
@@ -539,12 +651,17 @@ namespace
 
                 tdStatisticsChanged(
                     previousTd,
-                    currentTd))
+                    currentTd) ||
+
+                toStatisticsChanged(
+                    previousTo,
+                    currentTo))
             {
                 printStatistics(
                     currentTur,
                     currentTwr,
                     currentTd,
+                    currentTo,
                     requestRegistry,
                     workerRegistry
                 );
@@ -557,6 +674,9 @@ namespace
 
                 previousTd =
                     currentTd;
+
+                previousTo =
+                    currentTo;
             }
 
             if (currentTur.lastError != 0)
@@ -592,6 +712,20 @@ namespace
                     << "[ERROR] TD internal failure."
                     << " Error: "
                     << currentTd.lastError
+                    << "\n";
+
+                exitCode = 1;
+
+                break;
+            }
+
+            if (currentTo.lastError != 0 ||
+                !currentTo.running)
+            {
+                std::cerr
+                    << "[ERROR] TO internal failure."
+                    << " Error: "
+                    << currentTo.lastError
                     << "\n";
 
                 exitCode = 1;
@@ -635,21 +769,23 @@ namespace
         std::cout
             << "\n[LB] Shutdown requested.\n";
 
-        // STEP 6: Stop system threads.
+        // STEP 7: Stop all system threads.
         if (stopSystem(
             tur,
             twr,
             td,
+            to,
             handoff) != 0)
         {
             exitCode = 1;
         }
 
-        // STEP 7: Print final statistics.
+        // STEP 8: Print final statistics.
         printStatistics(
             tur.getStatistics(),
             twr.getStatistics(),
             td.getStatistics(),
+            to.getStatistics(),
             requestRegistry,
             workerRegistry
         );
@@ -682,6 +818,10 @@ namespace
 
             << "[LB] Remaining worker records: "
             << workerRegistry.size() << "\n"
+
+            << "[LB] Remaining queued responses: "
+            << requestRegistry.getResponseQueueSize()
+            << "\n"
 
             << "[LB] Registry and queue resources will be released.\n";
 

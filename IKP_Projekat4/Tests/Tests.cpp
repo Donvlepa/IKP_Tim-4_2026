@@ -136,6 +136,9 @@ int main()
     std::cout << "\n[REQUEST REGISTRY RESPONSE]\n";
     runRequestRegistryResponseTests();
 
+    std::cout << "\n[RESPONSE THREAD]\n";
+    runResponseThreadTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

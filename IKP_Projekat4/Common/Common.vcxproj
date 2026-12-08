@@ -158,6 +158,7 @@
     <ClInclude Include="RequestEntry.h" />
     <ClInclude Include="RequestProcessor.h" />
     <ClInclude Include="RequestRegistry.h" />
+    <ClInclude Include="ResponseThread.h" />
     <ClInclude Include="SendUtils.h" />
     <ClInclude Include="SocketUtils.h" />
     <ClInclude Include="TcpClient.h" />
@@ -195,6 +196,7 @@
     <ClCompile Include="RequestRegistryCompletion.cpp" />
     <ClCompile Include="RequestRegistryDispatch.cpp" />
     <ClCompile Include="RequestRegistryResponse.cpp" />
+    <ClCompile Include="ResponseThread.cpp" />
     <ClCompile Include="SendUtils.cpp" />
     <ClCompile Include="SocketUtils.cpp" />
     <ClCompile Include="TcpClient.cpp" />

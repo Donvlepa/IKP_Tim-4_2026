@@ -128,3 +128,6 @@ void runTwrResultIntegrationTests();
 
 // Runs response queue and user session protection tests.
 void runRequestRegistryResponseTests();
+
+// Runs output thread tests.
+void runResponseThreadTests();
