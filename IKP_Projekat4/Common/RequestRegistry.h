@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <winsock2.h>
@@ -159,6 +158,32 @@ public:
         uint64_t attemptId
     ) noexcept;
 
+    // Atomically completes a matching assignment and stores
+    // an independent copy of its result.
+    //
+    // Returns:
+    // 0          - result accepted
+    // WSAEINVAL  - invalid or stale result
+    // WSAENOBUFS - result allocation failed
+    //
+    // The caller must validate and protect the worker session.
+    // Does not release the worker or send a user response.
+    int completeAssignment(
+        uint64_t workerId,
+        const ResultPayload& result
+    ) noexcept;
+
+    // Copies a completed result into caller-owned memory.
+    // Returns false if the request is not completed,
+    // does not exist, or the output buffer is insufficient.
+    // bytesCopied is zero on failure.
+    bool copyResultData(
+        uint64_t lbRequestId,
+        uint8_t* output,
+        std::size_t capacity,
+        uint32_t& bytesCopied
+    ) noexcept;
+
     std::size_t size() noexcept;
 
     std::size_t getQueueSize(
@@ -178,6 +203,27 @@ private:
         RequestEntry entry;
 
         uint64_t userSessionId = 0;
+
+        // Owns the completed result independently
+        // of the original request data.
+        uint8_t* resultData = nullptr;
+
+        uint32_t resultSize = 0;
+
+        StoredRequest() = default;
+
+        ~StoredRequest() noexcept
+        {
+            delete[] resultData;
+        }
+
+        StoredRequest(
+            const StoredRequest&
+        ) = delete;
+
+        StoredRequest& operator=(
+            const StoredRequest&
+            ) = delete;
     };
 
     HashMap<StoredRequest*> registry_;

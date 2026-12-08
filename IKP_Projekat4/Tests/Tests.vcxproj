@@ -156,6 +156,7 @@
     <ClCompile Include="RequestEntryTests.cpp" />
     <ClCompile Include="RequestProcessorTests.cpp" />
     <ClCompile Include="RequestRegistryAssignmentTests.cpp" />
+    <ClCompile Include="RequestRegistryCompletionTests.cpp" />
     <ClCompile Include="RequestRegistryDispatchTests.cpp" />
     <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />

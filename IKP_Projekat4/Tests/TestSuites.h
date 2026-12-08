@@ -119,3 +119,6 @@ void runRequestProcessorTests();
 
 // Runs worker processing thread tests.
 void runWorkerProcessingThreadTests();
+
+// Runs request registry completion tests.
+void runRequestRegistryCompletionTests();

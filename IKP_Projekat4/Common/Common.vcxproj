@@ -192,6 +192,7 @@
     <ClCompile Include="RequestProcessor.cpp" />
     <ClCompile Include="RequestRegistry.cpp" />
     <ClCompile Include="RequestRegistryAssignment.cpp" />
+    <ClCompile Include="RequestRegistryCompletion.cpp" />
     <ClCompile Include="RequestRegistryDispatch.cpp" />
     <ClCompile Include="SendUtils.cpp" />
     <ClCompile Include="SocketUtils.cpp" />
