@@ -1,4 +1,3 @@
-
 #include <iostream>
 #include "TestSuites.h"
 
@@ -121,6 +120,9 @@ int main()
 
     std::cout << "\n[DISPATCHER SYSTEM INTEGRATION]\n";
     runDispatcherSystemIntegrationTests();
+
+    std::cout << "\n[REQUEST PROCESSOR]\n";
+    runRequestProcessorTests();
 
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";

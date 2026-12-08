@@ -1,4 +1,3 @@
-
 #pragma once
 
 // Runs enumeration tests.
@@ -114,3 +113,6 @@ void runDispatcherThreadTests();
 
 // Runs complete dispatcher system integration tests.
 void runDispatcherSystemIntegrationTests();
+
+// Runs deterministic request processing tests.
+void runRequestProcessorTests();
