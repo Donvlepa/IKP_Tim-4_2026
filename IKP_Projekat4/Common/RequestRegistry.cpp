@@ -41,29 +41,36 @@ namespace
     };
 }
 
-// Initializes the request registry and semaphore.
+// Initializes the request registry and semaphores.
 RequestRegistry::RequestRegistry(
     std::size_t maxRequests
 )
     : registry_(16),
     semRequests_(nullptr),
+    semResponses_(nullptr),
     maxRequests_(maxRequests),
     nextRequestId_(1),
     fatalError_(0)
 {
     InitializeCriticalSection(&lock_);
 
+    for (std::size_t i = 0;
+        i < USER_SESSION_LOCK_COUNT;
+        ++i)
+    {
+        InitializeSRWLock(
+            &userSessionLocks_[i]
+        );
+    }
+
     if (maxRequests_ == 0 ||
-        maxRequests_ > MAX_REQUESTS)
+        maxRequests_ > MAX_REQUESTS ||
+        !registry_.isValid())
     {
         return;
     }
 
-    if (!registry_.isValid())
-    {
-        return;
-    }
-
+    // Semaphore for queued requests.
     semRequests_ = CreateSemaphoreW(
         nullptr,
         0,
@@ -75,6 +82,26 @@ RequestRegistry::RequestRegistry(
     {
         fatalError_ =
             static_cast<int>(GetLastError());
+
+        return;
+    }
+
+    // Semaphore for queued responses.
+    semResponses_ = CreateSemaphoreW(
+        nullptr,
+        0,
+        static_cast<LONG>(maxRequests_),
+        nullptr
+    );
+
+    if (semResponses_ == nullptr)
+    {
+        fatalError_ =
+            static_cast<int>(GetLastError());
+
+        CloseHandle(semRequests_);
+
+        semRequests_ = nullptr;
     }
 }
 
@@ -97,11 +124,20 @@ RequestRegistry::~RequestRegistry() noexcept
     qm_.clear();
     ql_.clear();
 
+    responseQueue_.clear();
+
     if (semRequests_ != nullptr)
     {
         CloseHandle(semRequests_);
 
         semRequests_ = nullptr;
+    }
+
+    if (semResponses_ != nullptr)
+    {
+        CloseHandle(semResponses_);
+
+        semResponses_ = nullptr;
     }
 
     DeleteCriticalSection(&lock_);
@@ -114,6 +150,7 @@ bool RequestRegistry::isValid() noexcept
 
     return registry_.isValid() &&
         semRequests_ != nullptr &&
+        semResponses_ != nullptr &&
         fatalError_ == 0;
 }
 
@@ -167,7 +204,6 @@ int RequestRegistry::submit(
         return WSAEINVAL;
     }
 
-    // Protect the complete registration operation.
     RegistryLockGuard guard(lock_);
 
     if (fatalError_ != 0)
@@ -176,7 +212,8 @@ int RequestRegistry::submit(
     }
 
     if (!registry_.isValid() ||
-        semRequests_ == nullptr)
+        semRequests_ == nullptr ||
+        semResponses_ == nullptr)
     {
         return WSAEINVAL;
     }
@@ -203,7 +240,8 @@ int RequestRegistry::submit(
     stored->userSessionId =
         userSessionId;
 
-    RequestEntry& entry = stored->entry;
+    RequestEntry& entry =
+        stored->entry;
 
     entry.lbRequestId = newId;
 
@@ -224,10 +262,19 @@ int RequestRegistry::submit(
 
     entry.responseSent = false;
 
-    // STEP 3: Create an owned copy of the request data.
-    if (!entry.setData(
-        request.data,
-        request.dataSize))
+    // STEP 3: Create an owned copy of the request.
+    try
+    {
+        if (!entry.setData(
+            request.data,
+            request.dataSize))
+        {
+            delete stored;
+
+            return WSAENOBUFS;
+        }
+    }
+    catch (const std::bad_alloc&)
     {
         delete stored;
 
@@ -242,7 +289,7 @@ int RequestRegistry::submit(
         return WSAENOBUFS;
     }
 
-    // STEP 5: Append the request identifier to its queue.
+    // STEP 5: Append the request ID to its priority queue.
     if (!queue->enqueue(newId))
     {
         registry_.remove(newId);
@@ -252,19 +299,16 @@ int RequestRegistry::submit(
         return WSAENOBUFS;
     }
 
-    // The entry and its queue item are now committed.
     lbRequestId = newId;
 
     ++nextRequestId_;
 
-    // STEP 6: Notify the future dispatcher.
+    // STEP 6: Notify the dispatcher.
     if (!ReleaseSemaphore(
         semRequests_,
         1,
         nullptr))
     {
-        // Preserve the committed request for controlled shutdown.
-        // Do not accept further requests after an internal failure.
         fatalError_ =
             static_cast<int>(GetLastError());
 
@@ -361,7 +405,8 @@ bool RequestRegistry::copyRequestData(
         entry.getDataSize();
 
     if (capacity < dataSize ||
-        (dataSize > 0 && output == nullptr))
+        (dataSize > 0 &&
+            output == nullptr))
     {
         return false;
     }
@@ -380,6 +425,49 @@ bool RequestRegistry::copyRequestData(
     return true;
 }
 
+// Maps a user session identifier to a session lock.
+SRWLOCK& RequestRegistry::selectUserSessionLock(
+    uint64_t userSessionId
+) noexcept
+{
+    const std::size_t index =
+        static_cast<std::size_t>(
+            userSessionId %
+            USER_SESSION_LOCK_COUNT
+            );
+
+    return userSessionLocks_[index];
+}
+
+// Marks requests from a disconnected user session.
+// Both required locks must already be held.
+std::size_t RequestRegistry::markUserDisconnectedLocked(
+    uint64_t userSessionId
+) noexcept
+{
+    std::size_t updated = 0;
+
+    registry_.forEach(
+        [&](uint64_t, StoredRequest*& stored)
+        {
+            if (stored != nullptr &&
+
+                stored->userSessionId ==
+                userSessionId &&
+
+                stored->entry.userConnected)
+            {
+                stored->entry.userConnected =
+                    false;
+
+                ++updated;
+            }
+        }
+    );
+
+    return updated;
+}
+
 // Marks requests belonging to a disconnected user session.
 std::size_t RequestRegistry::markUserDisconnected(
     uint64_t userSessionId
@@ -390,25 +478,18 @@ std::size_t RequestRegistry::markUserDisconnected(
         return 0;
     }
 
-    RegistryLockGuard guard(lock_);
-
-    std::size_t updated = 0;
-
-    registry_.forEach(
-        [&](uint64_t, StoredRequest*& stored)
-        {
-            if (stored != nullptr &&
-                stored->userSessionId == userSessionId &&
-                stored->entry.userConnected)
-            {
-                stored->entry.userConnected = false;
-
-                ++updated;
-            }
-        }
+    // Always acquire the session lock first.
+    UserSessionGuard sessionGuard(
+        selectUserSessionLock(
+            userSessionId
+        )
     );
 
-    return updated;
+    RegistryLockGuard guard(lock_);
+
+    return markUserDisconnectedLocked(
+        userSessionId
+    );
 }
 
 // Returns the first request ID without removing it.
@@ -453,11 +534,27 @@ std::size_t RequestRegistry::getQueueSize(
         : 0;
 }
 
+// Returns the number of queued responses.
+std::size_t RequestRegistry::getResponseQueueSize()
+noexcept
+{
+    RegistryLockGuard guard(lock_);
+
+    return responseQueue_.size();
+}
+
 // Returns the borrowed request semaphore.
 HANDLE RequestRegistry::getRequestsSemaphore()
 const noexcept
 {
     return semRequests_;
+}
+
+// Returns the borrowed response semaphore.
+HANDLE RequestRegistry::getResponsesSemaphore()
+const noexcept
+{
+    return semResponses_;
 }
 
 // Returns a fatal synchronization error.

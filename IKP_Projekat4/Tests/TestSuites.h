@@ -125,3 +125,6 @@ void runRequestRegistryCompletionTests();
 
 // Runs TWR result processing integration tests.
 void runTwrResultIntegrationTests();
+
+// Runs response queue and user session protection tests.
+void runRequestRegistryResponseTests();

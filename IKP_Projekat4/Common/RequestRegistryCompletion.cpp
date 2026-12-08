@@ -38,7 +38,7 @@ namespace
     };
 }
 
-// Atomically validates and completes an active assignment.
+// Atomically completes an assignment and queues its response.
 int RequestRegistry::completeAssignment(
     uint64_t workerId,
     const ResultPayload& result
@@ -56,7 +56,6 @@ int RequestRegistry::completeAssignment(
         return WSAEINVAL;
     }
 
-    // Protect validation, result storage and state transition.
     RegistryLockGuard guard(lock_);
 
     // STEP 2: Validate registry health.
@@ -66,7 +65,8 @@ int RequestRegistry::completeAssignment(
     }
 
     if (!registry_.isValid() ||
-        semRequests_ == nullptr)
+        semRequests_ == nullptr ||
+        semResponses_ == nullptr)
     {
         return WSAEINVAL;
     }
@@ -89,7 +89,7 @@ int RequestRegistry::completeAssignment(
     RequestEntry& entry =
         stored.entry;
 
-    // STEP 4: Reject stale, duplicate or unrelated results.
+    // STEP 4: Reject stale or duplicate results.
     if (entry.lbRequestId != result.lbRequestId ||
         entry.status != RequestStatus::IN_PROGRESS ||
         entry.assignedWorkerId != workerId ||
@@ -99,7 +99,6 @@ int RequestRegistry::completeAssignment(
         return WSAEINVAL;
     }
 
-    // An active assignment must not already own a result.
     if (stored.resultData != nullptr ||
         stored.resultSize != 0)
     {
@@ -119,7 +118,6 @@ int RequestRegistry::completeAssignment(
 
         if (ownedResult == nullptr)
         {
-            // Preserve the active assignment on failure.
             return WSAENOBUFS;
         }
 
@@ -130,27 +128,41 @@ int RequestRegistry::completeAssignment(
         );
     }
 
-    // STEP 6: Store the completed result.
+    // STEP 6: Queue the completed request identifier.
+    // Preserve the active assignment on allocation failure.
+    if (!responseQueue_.enqueue(
+        result.lbRequestId))
+    {
+        delete[] ownedResult;
+
+        return WSAENOBUFS;
+    }
+
+    // STEP 7: Store the completed result.
     stored.resultData =
         ownedResult;
 
     stored.resultSize =
         result.resultSize;
 
-    // STEP 7: Commit the state transition.
     entry.status =
         RequestStatus::COMPLETED;
 
-    // Keep assignedWorkerId and attemptId as historical
-    // metadata for the accepted assignment.
-    //
-    // responseSent remains false until TO successfully
-    // sends a response to the user.
-    //
-    // Completion does not depend on userConnected.
-    //
-    // Do not modify priority queues or semRequests:
-    // the request was removed when assignment started.
+    // responseSent remains false.
+    // Disconnected users are handled by the output subsystem.
+
+    // STEP 8: Notify the output subsystem.
+    if (!ReleaseSemaphore(
+        semResponses_,
+        1,
+        nullptr))
+    {
+        // Keep the committed result for controlled shutdown.
+        fatalError_ =
+            static_cast<int>(GetLastError());
+
+        return fatalError_;
+    }
 
     return 0;
 }
@@ -169,9 +181,7 @@ bool RequestRegistry::copyResultData(
 
     // STEP 1: Find the request.
     StoredRequest** found =
-        registry_.find(
-            lbRequestId
-        );
+        registry_.find(lbRequestId);
 
     if (found == nullptr ||
         *found == nullptr)
