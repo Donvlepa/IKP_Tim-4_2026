@@ -134,3 +134,6 @@ void runResponseThreadTests();
 
 // Runs user response receiver tests.
 void runUserResponseReceiverTests();
+
+// Runs complete request processing integration tests.
+void runRequestProcessingIntegrationTests();

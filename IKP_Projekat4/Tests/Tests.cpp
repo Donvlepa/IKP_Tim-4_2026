@@ -142,6 +142,9 @@ int main()
     std::cout << "\n[USER RESPONSE RECEIVER]\n";
     runUserResponseReceiverTests();
 
+    std::cout << "\n[REQUEST PROCESSING INTEGRATION]\n";
+    runRequestProcessingIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";
