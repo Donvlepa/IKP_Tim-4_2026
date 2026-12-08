@@ -116,3 +116,6 @@ void runDispatcherSystemIntegrationTests();
 
 // Runs deterministic request processing tests.
 void runRequestProcessorTests();
+
+// Runs worker processing thread tests.
+void runWorkerProcessingThreadTests();

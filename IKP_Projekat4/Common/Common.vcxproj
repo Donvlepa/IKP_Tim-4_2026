@@ -166,6 +166,7 @@
     <ClInclude Include="TwrReceiver.h" />
     <ClInclude Include="WinsockContext.h" />
     <ClInclude Include="WorkerEntry.h" />
+    <ClInclude Include="WorkerProcessingThread.h" />
     <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>
@@ -199,6 +200,7 @@
     <ClCompile Include="TurReceiver.cpp" />
     <ClCompile Include="TwrReceiver.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
+    <ClCompile Include="WorkerProcessingThread.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />
     <ClCompile Include="WorkerRegistryDispatch.cpp" />
     <ClCompile Include="WorkerRegistrySession.cpp" />
