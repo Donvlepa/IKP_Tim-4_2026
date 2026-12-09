@@ -149,3 +149,6 @@ void runWorkerRegistryHeartbeatTests();
 
 // Runs worker monitor thread tests.
 void runWorkerMonitorThreadTests();
+
+// Runs worker failure recovery tests.
+void runWorkerRegistryRecoveryTests();

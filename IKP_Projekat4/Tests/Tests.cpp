@@ -157,6 +157,9 @@ int main()
     std::cout << "\n[WORKER MONITOR THREAD]\n";
     runWorkerMonitorThreadTests();
 
+    std::cout << "\n[WORKER REGISTRY RECOVERY]\n";
+    runWorkerRegistryRecoveryTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

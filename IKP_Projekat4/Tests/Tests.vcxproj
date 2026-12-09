@@ -182,6 +182,7 @@
     <ClCompile Include="WorkerRegistrationTests.cpp" />
     <ClCompile Include="WorkerRegistryDispatchTests.cpp" />
     <ClCompile Include="WorkerRegistryHeartbeatTests.cpp" />
+    <ClCompile Include="WorkerRegistryRecoveryTests.cpp" />
     <ClCompile Include="WorkerRegistrySessionTests.cpp" />
     <ClCompile Include="WorkerRegistryTests.cpp" />
     <ClCompile Include="WorkerThreadIntegrationTests.cpp" />
