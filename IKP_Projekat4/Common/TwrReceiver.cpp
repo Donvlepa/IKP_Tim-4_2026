@@ -591,6 +591,27 @@ int TwrReceiver::registerWorkerConnection(
 {
     if (workerRegistry_ != nullptr)
     {
+        // STEP 1: Reclaim stale queue capacity before
+        // production worker registration.
+        //
+        // Standalone diagnostic modes retain their
+        // original queue behavior.
+        if (requestRegistry_ != nullptr)
+        {
+            std::size_t removed = 0;
+
+            const int cleanupError =
+                workerRegistry_->purgeStaleFreeWorkers(
+                    removed
+                );
+
+            if (cleanupError != 0)
+            {
+                return cleanupError;
+            }
+        }
+
+        // STEP 2: Register the new worker session.
         uint64_t sessionId = 0;
 
         const int result =

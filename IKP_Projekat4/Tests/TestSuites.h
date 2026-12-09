@@ -155,3 +155,6 @@ void runWorkerRegistryRecoveryTests();
 
 // Runs real TCP worker failure recovery tests.
 void runWorkerRecoveryIntegrationTests();
+
+// Runs worker reconnect and stale token cleanup tests.
+void runWorkerReconnectTests();

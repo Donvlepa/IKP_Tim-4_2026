@@ -106,9 +106,7 @@ namespace WorkerRegistryDetail
 
                 lock_ = nullptr;
 
-                ReleaseSRWLockExclusive(
-                    acquiredLock
-                );
+                ReleaseSRWLockExclusive(acquiredLock);
             }
         }
 
@@ -245,8 +243,6 @@ public:
     ) noexcept;
 
     // Invalidates a matching session without request recovery.
-    // Used by standalone registry operations and dispatcher
-    // rollback after an already requeued assignment.
     bool markDead(
         uint64_t workerId,
         uint64_t sessionId,
@@ -254,11 +250,6 @@ public:
     ) noexcept;
 
     // Invalidates a disconnected worker and recovers its request.
-    //
-    // A stale or duplicate session event returns zero
-    // with result.invalidated == false.
-    //
-    // Does not close the worker socket.
     int recoverDisconnectedWorker(
         RequestRegistry& requests,
         uint64_t workerId,
@@ -267,9 +258,6 @@ public:
     ) noexcept;
 
     // Revalidates a heartbeat timeout and recovers its request.
-    //
-    // A refreshed heartbeat or a different session
-    // prevents worker invalidation.
     int recoverExpiredWorker(
         RequestRegistry& requests,
         const WorkerHeartbeatTimeout& candidate,
@@ -285,6 +273,16 @@ public:
 
     bool isFreeWorker(
         const FreeWorkerToken& token
+    ) noexcept;
+
+    // Removes stale free worker tokens without changing
+    // the order of valid tokens.
+    //
+    // Each removal consumes one available semaphore signal.
+    // Tokens without an available signal remain queued.
+    // Does not change worker records or active worker counters.
+    int purgeStaleFreeWorkers(
+        std::size_t& removed
     ) noexcept;
 
     // Reserves a free worker and discards stale queue tokens.
@@ -351,8 +349,6 @@ private:
     int restoreFreeWorkerSignalLocked() noexcept;
 
     // Shared recovery operation for both failure causes.
-    //
-    // A null timeout candidate indicates disconnection.
     int recoverWorkerFailure(
         RequestRegistry& requests,
         uint64_t workerId,
