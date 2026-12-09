@@ -145,6 +145,9 @@ int main()
     std::cout << "\n[REQUEST PROCESSING INTEGRATION]\n";
     runRequestProcessingIntegrationTests();
 
+    std::cout << "\n[WORKER HEARTBEAT THREAD]\n";
+    runWorkerHeartbeatThreadTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

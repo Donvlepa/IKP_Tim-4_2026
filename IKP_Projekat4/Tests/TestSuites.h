@@ -137,3 +137,6 @@ void runUserResponseReceiverTests();
 
 // Runs complete request processing integration tests.
 void runRequestProcessingIntegrationTests();
+
+// Runs worker heartbeat thread tests.
+void runWorkerHeartbeatThreadTests();
