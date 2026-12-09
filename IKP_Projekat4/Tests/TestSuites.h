@@ -146,3 +146,6 @@ void runWorkerThreadIntegrationTests();
 
 // Runs worker heartbeat timeout registry tests.
 void runWorkerRegistryHeartbeatTests();
+
+// Runs worker monitor thread tests.
+void runWorkerMonitorThreadTests();

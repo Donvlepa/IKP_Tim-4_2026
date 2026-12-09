@@ -123,6 +123,9 @@
     <ClInclude Include="WorkerHeartbeatThread.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="WorkerMonitorThread.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Common.cpp">
@@ -231,6 +234,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="WorkerRegistryHeartbeat.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="WorkerMonitorThread.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
