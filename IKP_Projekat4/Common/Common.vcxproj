@@ -171,6 +171,7 @@
     <ClInclude Include="WorkerHeartbeatThread.h" />
     <ClInclude Include="WorkerMonitorThread.h" />
     <ClInclude Include="WorkerProcessingThread.h" />
+    <ClInclude Include="WorkerRecoveryHandler.h" />
     <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>

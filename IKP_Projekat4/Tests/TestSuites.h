@@ -152,3 +152,6 @@ void runWorkerMonitorThreadTests();
 
 // Runs worker failure recovery tests.
 void runWorkerRegistryRecoveryTests();
+
+// Runs real TCP worker failure recovery tests.
+void runWorkerRecoveryIntegrationTests();

@@ -126,6 +126,9 @@
     <ClInclude Include="WorkerMonitorThread.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="WorkerRecoveryHandler.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Common.cpp">

@@ -11,6 +11,8 @@
 #include "WorkerRegistry.h"
 #include "DispatcherThread.h"
 #include "ResponseThread.h"
+#include "WorkerMonitorThread.h"
+#include "WorkerRecoveryHandler.h"
 #include "Constants.h"
 
 namespace
@@ -40,7 +42,6 @@ namespace
         }
     }
 
-    // Checks whether shutdown was requested.
     bool isShutdownRequested()
     {
         return InterlockedCompareExchange(
@@ -50,123 +51,162 @@ namespace
         ) != 0;
     }
 
-    // Detects changes in TUR statistics.
-    bool turStatisticsChanged(
-        const TurStatistics& previous,
-        const TurStatistics& current
+    // Contains a diagnostic snapshot of system threads.
+    struct SystemStatistics
+    {
+        TurStatistics tur;
+
+        TwrStatistics twr;
+
+        DispatcherStatistics td;
+
+        ResponseThreadStatistics to;
+
+        WorkerMonitorStatistics tm;
+    };
+
+    // Retrieves synchronized thread statistics.
+    SystemStatistics getStatistics(
+        TurReceiver& tur,
+        TwrReceiver& twr,
+        DispatcherThread& td,
+        ResponseThread& to,
+        WorkerMonitorThread& tm
     )
     {
-        return
-            previous.pendingConnections !=
-            current.pendingConnections ||
+        SystemStatistics statistics;
 
-            previous.activeUsers !=
-            current.activeUsers ||
+        statistics.tur = tur.getStatistics();
 
-            previous.handedOffWorkers !=
-            current.handedOffWorkers ||
+        statistics.twr = twr.getStatistics();
 
-            previous.observedRequests !=
-            current.observedRequests ||
+        statistics.td = td.getStatistics();
 
-            previous.rejectedConnections !=
-            current.rejectedConnections ||
+        statistics.to = to.getStatistics();
 
-            previous.lastError !=
-            current.lastError;
+        statistics.tm = tm.getStatistics();
+
+        return statistics;
     }
 
-    // Detects changes in TWR statistics.
-    bool twrStatisticsChanged(
-        const TwrStatistics& previous,
-        const TwrStatistics& current
+    // Detects relevant diagnostic changes.
+    bool statisticsChanged(
+        const SystemStatistics& previous,
+        const SystemStatistics& current
     )
     {
         return
-            previous.activeWorkers !=
-            current.activeWorkers ||
+            previous.tur.pendingConnections !=
+            current.tur.pendingConnections ||
 
-            previous.registeredWorkers !=
-            current.registeredWorkers ||
+            previous.tur.activeUsers !=
+            current.tur.activeUsers ||
 
-            previous.rejectedWorkers !=
-            current.rejectedWorkers ||
+            previous.tur.handedOffWorkers !=
+            current.tur.handedOffWorkers ||
 
-            previous.disconnectedWorkers !=
-            current.disconnectedWorkers ||
+            previous.tur.observedRequests !=
+            current.tur.observedRequests ||
 
-            previous.observedHeartbeats !=
-            current.observedHeartbeats ||
+            previous.tur.rejectedConnections !=
+            current.tur.rejectedConnections ||
 
-            previous.observedResults !=
-            current.observedResults ||
+            previous.tur.lastError !=
+            current.tur.lastError ||
 
-            previous.acceptedResults !=
-            current.acceptedResults ||
+            previous.twr.activeWorkers !=
+            current.twr.activeWorkers ||
 
-            previous.rejectedResults !=
-            current.rejectedResults ||
+            previous.twr.registeredWorkers !=
+            current.twr.registeredWorkers ||
 
-            previous.releasedWorkers !=
-            current.releasedWorkers ||
+            previous.twr.rejectedWorkers !=
+            current.twr.rejectedWorkers ||
 
-            previous.lastError !=
-            current.lastError;
-    }
+            previous.twr.disconnectedWorkers !=
+            current.twr.disconnectedWorkers ||
 
-    // Detects relevant changes in TD statistics.
-    bool tdStatisticsChanged(
-        const DispatcherStatistics& previous,
-        const DispatcherStatistics& current
-    )
-    {
-        return
-            previous.running !=
-            current.running ||
+            previous.twr.observedHeartbeats !=
+            current.twr.observedHeartbeats ||
 
-            previous.successfulAssignments !=
-            current.successfulAssignments ||
+            previous.twr.observedResults !=
+            current.twr.observedResults ||
 
-            previous.retryCycles !=
-            current.retryCycles ||
+            previous.twr.acceptedResults !=
+            current.twr.acceptedResults ||
 
-            previous.lastError !=
-            current.lastError;
-    }
+            previous.twr.rejectedResults !=
+            current.twr.rejectedResults ||
 
-    // Detects relevant changes in TO statistics.
-    bool toStatisticsChanged(
-        const ResponseThreadStatistics& previous,
-        const ResponseThreadStatistics& current
-    )
-    {
-        return
-            previous.running !=
-            current.running ||
+            previous.twr.releasedWorkers !=
+            current.twr.releasedWorkers ||
 
-            previous.sentResponses !=
-            current.sentResponses ||
+            previous.twr.recoveredRequests !=
+            current.twr.recoveredRequests ||
 
-            previous.skippedResponses !=
-            current.skippedResponses ||
+            previous.twr.lastError !=
+            current.twr.lastError ||
 
-            previous.failedResponses !=
-            current.failedResponses ||
+            previous.td.running !=
+            current.td.running ||
 
-            previous.lastError !=
-            current.lastError;
+            previous.td.successfulAssignments !=
+            current.td.successfulAssignments ||
+
+            previous.td.retryCycles !=
+            current.td.retryCycles ||
+
+            previous.td.lastError !=
+            current.td.lastError ||
+
+            previous.to.running !=
+            current.to.running ||
+
+            previous.to.sentResponses !=
+            current.to.sentResponses ||
+
+            previous.to.skippedResponses !=
+            current.to.skippedResponses ||
+
+            previous.to.failedResponses !=
+            current.to.failedResponses ||
+
+            previous.to.lastError !=
+            current.to.lastError ||
+
+            previous.tm.running !=
+            current.tm.running ||
+
+            previous.tm.detectedCandidates !=
+            current.tm.detectedCandidates ||
+
+            previous.tm.expiredWorkers !=
+            current.tm.expiredWorkers ||
+
+            previous.tm.skippedCandidates !=
+            current.tm.skippedCandidates ||
+
+            previous.tm.lastError !=
+            current.tm.lastError;
     }
 
     // Prints subsystem and registry statistics.
     void printStatistics(
-        const TurStatistics& tur,
-        const TwrStatistics& twr,
-        const DispatcherStatistics& td,
-        const ResponseThreadStatistics& to,
+        const SystemStatistics& statistics,
         RequestRegistry& requests,
         WorkerRegistry& workers
     )
     {
+        const TurStatistics& tur = statistics.tur;
+
+        const TwrStatistics& twr = statistics.twr;
+
+        const DispatcherStatistics& td = statistics.td;
+
+        const ResponseThreadStatistics& to = statistics.to;
+
+        const WorkerMonitorStatistics& tm = statistics.tm;
+
         std::cout
             << "\n================================\n"
             << "       LB SYSTEM STATISTICS\n"
@@ -221,14 +261,16 @@ namespace
             << "Released workers: "
             << twr.releasedWorkers << "\n"
 
+            << "Recovered requests: "
+            << twr.recoveredRequests << "\n"
+
             << "Last error: "
             << twr.lastError << "\n"
 
             << "\n[TD]\n"
 
             << "Running: "
-            << (td.running ? "YES" : "NO")
-            << "\n"
+            << (td.running ? "YES" : "NO") << "\n"
 
             << "Successful assignments: "
             << td.successfulAssignments << "\n"
@@ -260,8 +302,7 @@ namespace
             << "\n[TO]\n"
 
             << "Running: "
-            << (to.running ? "YES" : "NO")
-            << "\n"
+            << (to.running ? "YES" : "NO") << "\n"
 
             << "Sent responses: "
             << to.sentResponses << "\n"
@@ -292,6 +333,40 @@ namespace
 
             << "Last error: "
             << to.lastError << "\n"
+
+            << "\n[TM]\n"
+
+            << "Running: "
+            << (tm.running ? "YES" : "NO") << "\n"
+
+            << "Scan interval: "
+            << WorkerMonitorThread::DEFAULT_SCAN_INTERVAL_MS
+            << " ms\n"
+
+            << "Heartbeat timeout: "
+            << Constants::HEARTBEAT_TIMEOUT_MS
+            << " ms\n"
+
+            << "Scan cycles: "
+            << tm.scanCycles << "\n"
+
+            << "Detected candidates: "
+            << tm.detectedCandidates << "\n"
+
+            << "Expired workers: "
+            << tm.expiredWorkers << "\n"
+
+            << "Skipped candidates: "
+            << tm.skippedCandidates << "\n"
+
+            << "Last expired worker ID: "
+            << tm.lastExpiredWorkerId << "\n"
+
+            << "Last expired session ID: "
+            << tm.lastExpiredSessionId << "\n"
+
+            << "Last error: "
+            << tm.lastError << "\n"
 
             << "\n[REQUEST REGISTRY]\n"
 
@@ -334,6 +409,31 @@ namespace
             << "================================\n";
     }
 
+    // Reports a component startup result.
+    bool reportStartResult(
+        const char* component,
+        int result
+    )
+    {
+        if (result != 0)
+        {
+            std::cerr
+                << "[ERROR] "
+                << component
+                << " startup failed. Error: "
+                << result << "\n";
+
+            return false;
+        }
+
+        std::cout
+            << "[LB] "
+            << component
+            << " thread started successfully.\n";
+
+        return true;
+    }
+
     // Reports a component shutdown result.
     void reportStopResult(
         const char* component,
@@ -346,8 +446,7 @@ namespace
             std::cerr
                 << "[ERROR] "
                 << component
-                << " shutdown failed."
-                << " Error: "
+                << " shutdown failed. Error: "
                 << result << "\n";
 
             exitCode = 1;
@@ -361,19 +460,20 @@ namespace
         }
     }
 
-    // Stops all threads before resource destruction.
-    // Full request draining is implemented in phase 12.
+    // Stops all functional threads before destroying resources.
+    // Complete request draining is implemented in phase 12.
     int stopSystem(
         TurReceiver& tur,
         TwrReceiver& twr,
         DispatcherThread& td,
         ResponseThread& to,
+        WorkerMonitorThread& tm,
         ConnectionHandoff& handoff
     )
     {
         int exitCode = 0;
 
-        // Stop dispatching before worker socket closure.
+        // STEP 1: Prevent new assignments.
         std::cout
             << "[LB] Stopping TD thread...\n";
 
@@ -383,7 +483,17 @@ namespace
             exitCode
         );
 
-        // Stop outgoing responses before user socket closure.
+        // STEP 2: Stop automatic timeout recovery.
+        std::cout
+            << "[LB] Stopping TM thread...\n";
+
+        reportStopResult(
+            "TM",
+            tm.stop(),
+            exitCode
+        );
+
+        // STEP 3: Stop outgoing responses.
         std::cout
             << "[LB] Stopping TO thread...\n";
 
@@ -393,7 +503,7 @@ namespace
             exitCode
         );
 
-        // Stop accepting connections and requests.
+        // STEP 4: Stop accepting connections and requests.
         std::cout
             << "[LB] Stopping TUR thread...\n";
 
@@ -403,13 +513,12 @@ namespace
             exitCode
         );
 
-        // Prevent additional connection handoffs.
         handoff.seal();
 
         std::cout
             << "[LB] Connection handoff sealed.\n";
 
-        // Close worker connections and pending handoffs.
+        // STEP 5: Close worker connections.
         std::cout
             << "[LB] Stopping TWR thread...\n";
 
@@ -422,7 +531,68 @@ namespace
         return exitCode;
     }
 
-    // Runs the Load Balancer subsystem.
+    // Reports a runtime component error.
+    bool checkComponent(
+        const char* component,
+        int error,
+        bool running = true
+    )
+    {
+        if (error == 0 && running)
+        {
+            return true;
+        }
+
+        std::cerr
+            << "[ERROR] "
+            << component
+            << " internal failure. Error: "
+            << error << "\n";
+
+        return false;
+    }
+
+    // Checks the health of all system components.
+    bool checkSystemHealth(
+        const SystemStatistics& statistics,
+        RequestRegistry& requests,
+        WorkerRegistry& workers
+    )
+    {
+        return
+            checkComponent(
+                "TUR",
+                statistics.tur.lastError) &&
+
+            checkComponent(
+                "TWR",
+                statistics.twr.lastError) &&
+
+            checkComponent(
+                "TD",
+                statistics.td.lastError,
+                statistics.td.running) &&
+
+            checkComponent(
+                "TO",
+                statistics.to.lastError,
+                statistics.to.running) &&
+
+            checkComponent(
+                "TM",
+                statistics.tm.lastError,
+                statistics.tm.running) &&
+
+            checkComponent(
+                "Request Registry",
+                requests.getFatalError()) &&
+
+            checkComponent(
+                "Worker Registry",
+                workers.getFatalError());
+    }
+
+    // Runs the complete Load Balancer subsystem.
     int runServer()
     {
         // STEP 1: Initialize shared registries.
@@ -463,8 +633,13 @@ namespace
             << "[LB] Free Worker Queue initialized.\n"
             << "[LB] semFreeWorkers initialized.\n";
 
-        // Shared resources outlive all system threads.
+        // Shared resources outlive all functional threads.
         ConnectionHandoff handoff;
+
+        WorkerRecoveryContext recoveryContext(
+            workerRegistry,
+            requestRegistry
+        );
 
         TurReceiver tur(
             handoff,
@@ -486,41 +661,45 @@ namespace
             requestRegistry
         );
 
-        // STEP 2: Start TWR.
-        int result =
-            twr.start();
-
-        if (result != 0)
-        {
-            std::cerr
-                << "[ERROR] TWR startup failed."
-                << " Error: "
-                << result << "\n";
-
-            return 1;
-        }
-
-        std::cout
-            << "[LB] TWR thread started successfully.\n";
-
-        // STEP 3: Start TUR and the TCP listener.
-        result = tur.start(
-            "0.0.0.0",
-            Constants::SERVER_PORT
+        WorkerMonitorThread tm(
+            workerRegistry,
+            WorkerRecoveryContext::handleTimeout,
+            &recoveryContext
         );
 
-        if (result != 0)
-        {
-            std::cerr
-                << "[ERROR] TUR startup failed."
-                << " Error: "
-                << result << "\n";
+        // STEP 2: Start all five Load Balancer threads.
+        // Start TD last so recovery and output are available.
+        const bool started =
+            reportStartResult(
+                "TWR",
+                twr.start()) &&
 
+            reportStartResult(
+                "TUR",
+                tur.start(
+                    "0.0.0.0",
+                    Constants::SERVER_PORT)) &&
+
+            reportStartResult(
+                "TO",
+                to.start()) &&
+
+            reportStartResult(
+                "TM",
+                tm.start()) &&
+
+            reportStartResult(
+                "TD",
+                td.start());
+
+        if (!started)
+        {
             stopSystem(
                 tur,
                 twr,
                 td,
                 to,
+                tm,
                 handoff
             );
 
@@ -528,58 +707,6 @@ namespace
         }
 
         std::cout
-            << "[LB] TUR thread started successfully.\n";
-
-        // STEP 4: Start TO before request dispatching.
-        result =
-            to.start();
-
-        if (result != 0)
-        {
-            std::cerr
-                << "[ERROR] TO startup failed."
-                << " Error: "
-                << result << "\n";
-
-            stopSystem(
-                tur,
-                twr,
-                td,
-                to,
-                handoff
-            );
-
-            return 1;
-        }
-
-        std::cout
-            << "[LB] TO thread started successfully.\n";
-
-        // STEP 5: Start TD.
-        result =
-            td.start();
-
-        if (result != 0)
-        {
-            std::cerr
-                << "[ERROR] TD startup failed."
-                << " Error: "
-                << result << "\n";
-
-            stopSystem(
-                tur,
-                twr,
-                td,
-                to,
-                handoff
-            );
-
-            return 1;
-        }
-
-        std::cout
-            << "[LB] TD thread started successfully.\n"
-
             << "[LB] Listening on port "
             << tur.getPort() << ".\n"
 
@@ -599,165 +726,66 @@ namespace
             << "[LB] RESULT processing enabled.\n"
             << "[LB] Automatic worker release enabled.\n"
             << "[LB] RESPONSE delivery enabled.\n"
+            << "[LB] Heartbeat monitoring enabled.\n"
+            << "[LB] Automatic request recovery enabled.\n"
+            << "[LB] Automatic request reassignment enabled.\n"
+
+            << "[LB] Heartbeat timeout: "
+            << Constants::HEARTBEAT_TIMEOUT_MS
+            << " ms\n"
+
+            << "[LB] Monitor scan interval: "
+            << WorkerMonitorThread::DEFAULT_SCAN_INTERVAL_MS
+            << " ms\n"
 
             << "[LB] Server is running.\n"
             << "[LB] Press Ctrl+C to stop the server.\n";
 
         int exitCode = 0;
 
-        TurStatistics previousTur =
-            tur.getStatistics();
-
-        TwrStatistics previousTwr =
-            twr.getStatistics();
-
-        DispatcherStatistics previousTd =
-            td.getStatistics();
-
-        ResponseThreadStatistics previousTo =
-            to.getStatistics();
+        SystemStatistics previous =
+            getStatistics(
+                tur,
+                twr,
+                td,
+                to,
+                tm
+            );
 
         printStatistics(
-            previousTur,
-            previousTwr,
-            previousTd,
-            previousTo,
+            previous,
             requestRegistry,
             workerRegistry
         );
 
-        // STEP 6: Monitor system health.
+        // STEP 3: Monitor all functional threads.
         while (!isShutdownRequested())
         {
-            const TurStatistics currentTur =
-                tur.getStatistics();
+            const SystemStatistics current =
+                getStatistics(
+                    tur,
+                    twr,
+                    td,
+                    to,
+                    tm
+                );
 
-            const TwrStatistics currentTwr =
-                twr.getStatistics();
-
-            const DispatcherStatistics currentTd =
-                td.getStatistics();
-
-            const ResponseThreadStatistics currentTo =
-                to.getStatistics();
-
-            if (turStatisticsChanged(
-                previousTur,
-                currentTur) ||
-
-                twrStatisticsChanged(
-                    previousTwr,
-                    currentTwr) ||
-
-                tdStatisticsChanged(
-                    previousTd,
-                    currentTd) ||
-
-                toStatisticsChanged(
-                    previousTo,
-                    currentTo))
+            if (statisticsChanged(previous, current))
             {
                 printStatistics(
-                    currentTur,
-                    currentTwr,
-                    currentTd,
-                    currentTo,
+                    current,
                     requestRegistry,
                     workerRegistry
                 );
 
-                previousTur =
-                    currentTur;
-
-                previousTwr =
-                    currentTwr;
-
-                previousTd =
-                    currentTd;
-
-                previousTo =
-                    currentTo;
+                previous = current;
             }
 
-            if (currentTur.lastError != 0)
+            if (!checkSystemHealth(
+                current,
+                requestRegistry,
+                workerRegistry))
             {
-                std::cerr
-                    << "[ERROR] TUR internal failure."
-                    << " Error: "
-                    << currentTur.lastError
-                    << "\n";
-
-                exitCode = 1;
-
-                break;
-            }
-
-            if (currentTwr.lastError != 0)
-            {
-                std::cerr
-                    << "[ERROR] TWR internal failure."
-                    << " Error: "
-                    << currentTwr.lastError
-                    << "\n";
-
-                exitCode = 1;
-
-                break;
-            }
-
-            if (currentTd.lastError != 0 ||
-                !currentTd.running)
-            {
-                std::cerr
-                    << "[ERROR] TD internal failure."
-                    << " Error: "
-                    << currentTd.lastError
-                    << "\n";
-
-                exitCode = 1;
-
-                break;
-            }
-
-            if (currentTo.lastError != 0 ||
-                !currentTo.running)
-            {
-                std::cerr
-                    << "[ERROR] TO internal failure."
-                    << " Error: "
-                    << currentTo.lastError
-                    << "\n";
-
-                exitCode = 1;
-
-                break;
-            }
-
-            const int requestError =
-                requestRegistry.getFatalError();
-
-            if (requestError != 0)
-            {
-                std::cerr
-                    << "[ERROR] Request Registry failure."
-                    << " Error: "
-                    << requestError << "\n";
-
-                exitCode = 1;
-
-                break;
-            }
-
-            const int workerError =
-                workerRegistry.getFatalError();
-
-            if (workerError != 0)
-            {
-                std::cerr
-                    << "[ERROR] Worker Registry failure."
-                    << " Error: "
-                    << workerError << "\n";
-
                 exitCode = 1;
 
                 break;
@@ -769,23 +797,27 @@ namespace
         std::cout
             << "\n[LB] Shutdown requested.\n";
 
-        // STEP 7: Stop all system threads.
+        // STEP 4: Stop and join all system threads.
         if (stopSystem(
             tur,
             twr,
             td,
             to,
+            tm,
             handoff) != 0)
         {
             exitCode = 1;
         }
 
-        // STEP 8: Print final statistics.
+        // STEP 5: Print final diagnostics.
         printStatistics(
-            tur.getStatistics(),
-            twr.getStatistics(),
-            td.getStatistics(),
-            to.getStatistics(),
+            getStatistics(
+                tur,
+                twr,
+                td,
+                to,
+                tm
+            ),
             requestRegistry,
             workerRegistry
         );
@@ -838,8 +870,7 @@ int main()
 
     WinsockContext winsock;
 
-    int result =
-        winsock.initialize();
+    int result = winsock.initialize();
 
     if (result != 0)
     {
@@ -866,11 +897,9 @@ int main()
         return 1;
     }
 
-    int exitCode =
-        runServer();
+    int exitCode = runServer();
 
-    result =
-        winsock.cleanup();
+    result = winsock.cleanup();
 
     if (result != 0)
     {
