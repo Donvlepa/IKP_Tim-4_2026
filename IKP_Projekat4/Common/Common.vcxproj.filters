@@ -230,5 +230,8 @@
     <ClCompile Include="WorkerHeartbeatThread.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="WorkerRegistryHeartbeat.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
 </Project>

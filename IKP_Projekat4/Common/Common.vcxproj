@@ -212,6 +212,7 @@
     <ClCompile Include="WorkerProcessingThread.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />
     <ClCompile Include="WorkerRegistryDispatch.cpp" />
+    <ClCompile Include="WorkerRegistryHeartbeat.cpp" />
     <ClCompile Include="WorkerRegistrySession.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

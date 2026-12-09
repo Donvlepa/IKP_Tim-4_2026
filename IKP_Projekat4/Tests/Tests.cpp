@@ -151,6 +151,9 @@ int main()
     std::cout << "\n[WORKER THREAD INTEGRATION]\n";
     runWorkerThreadIntegrationTests();
 
+    std::cout << "\n[WORKER REGISTRY HEARTBEAT]\n";
+    runWorkerRegistryHeartbeatTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

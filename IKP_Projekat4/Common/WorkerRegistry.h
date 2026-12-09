@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <winsock2.h>
@@ -25,6 +24,15 @@ struct WorkerReservation
     uint64_t sessionId = 0;
     uint64_t requestId = 0;
     uint64_t reservationId = 0;
+};
+
+// Identifies a potentially expired worker session.
+// Does not provide access to the worker socket.
+struct WorkerHeartbeatTimeout
+{
+    uint64_t workerId = 0;
+    uint64_t sessionId = 0;
+    uint64_t lastHeartbeatMs = 0;
 };
 
 namespace WorkerRegistryDetail
@@ -178,13 +186,11 @@ public:
 
     WorkerRegistry(const WorkerRegistry&) = delete;
 
-    WorkerRegistry& operator=(
-        const WorkerRegistry&) = delete;
+    WorkerRegistry& operator=(const WorkerRegistry&) = delete;
 
     WorkerRegistry(WorkerRegistry&&) = delete;
 
-    WorkerRegistry& operator=(
-        WorkerRegistry&&) = delete;
+    WorkerRegistry& operator=(WorkerRegistry&&) = delete;
 
     // Checks registry initialization and internal health.
     bool isValid() noexcept;
@@ -209,6 +215,40 @@ public:
         uint64_t workerId,
         uint64_t sessionId,
         uint64_t heartbeatTimeMs
+    ) noexcept;
+
+    // Collects potentially expired FREE and BUSY sessions.
+    // Uses caller-owned storage and does not modify worker state.
+    //
+    // Returns WSAENOBUFS if capacity is insufficient.
+    // In that case, count contains the required capacity
+    // and the output array remains unchanged.
+    //
+    // A null output pointer is allowed only with zero capacity.
+    int collectExpiredWorkers(
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerHeartbeatTimeout* candidates,
+        std::size_t capacity,
+        std::size_t& count
+    ) noexcept;
+
+    // Revalidates and expires one heartbeat timeout candidate.
+    //
+    // Waits for an active worker session lease to finish.
+    // A refreshed heartbeat or a different session invalidates
+    // the candidate.
+    //
+    // Returns zero with expired == false for a stale candidate.
+    // On expiration, returns the previous worker state.
+    //
+    // Does not close the socket or recover an unfinished request.
+    int expireWorker(
+        const WorkerHeartbeatTimeout& candidate,
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerEntry& previousState,
+        bool& expired
     ) noexcept;
 
     // Marks the matching active session as DEAD.
