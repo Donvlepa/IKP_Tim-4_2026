@@ -20,18 +20,23 @@ struct WorkerProcessingStatistics
     uint64_t lastRequestId = 0;
     uint64_t lastAttemptId = 0;
 
+    int shutdownError = 0;
     int lastError = 0;
 };
 
 // Owns the worker processing thread.
-// The socket and send lock are borrowed.
-// Both must remain valid until TP is stopped.
+// The socket, send lock and optional shared send error
+// are borrowed and must outlive the thread.
+//
+// All access to sharedSendError must be protected
+// by the same send critical section.
 class WorkerProcessingThread
 {
 public:
     WorkerProcessingThread(
         SOCKET socketHandle,
-        CRITICAL_SECTION& sendLock
+        CRITICAL_SECTION& sendLock,
+        int* sharedSendError = nullptr
     ) noexcept;
 
     ~WorkerProcessingThread() noexcept;
@@ -70,6 +75,9 @@ private:
 
     CRITICAL_SECTION& sendLock_;
 
+    // Shared terminal transmission error.
+    int* sharedSendError_;
+
     HANDLE stopEvent_ = nullptr;
     HANDLE thread_ = nullptr;
 
@@ -93,6 +101,9 @@ private:
     int processMessage(
         MessageReceiver& receiver
     );
+
+    // Reads the shared error under CS_SEND.
+    int getSharedSendError() noexcept;
 
     void publishStatistics() noexcept;
 };

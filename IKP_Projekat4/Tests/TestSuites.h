@@ -140,3 +140,6 @@ void runRequestProcessingIntegrationTests();
 
 // Runs worker heartbeat thread tests.
 void runWorkerHeartbeatThreadTests();
+
+// Runs worker thread integration tests.
+void runWorkerThreadIntegrationTests();

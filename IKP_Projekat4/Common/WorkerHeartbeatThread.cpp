@@ -43,10 +43,12 @@ namespace
 // Initializes heartbeat thread resources.
 WorkerHeartbeatThread::WorkerHeartbeatThread(
     SOCKET socketHandle,
-    CRITICAL_SECTION& sendLock
+    CRITICAL_SECTION& sendLock,
+    int* sharedSendError
 ) noexcept
     : socket_(socketHandle),
-    sendLock_(sendLock)
+    sendLock_(sendLock),
+    sharedSendError_(sharedSendError)
 {
     InitializeCriticalSection(
         &statisticsLock_
@@ -76,7 +78,6 @@ int WorkerHeartbeatThread::start(
     uint32_t sendTimeoutMs
 ) noexcept
 {
-    // STEP 1: Validate lifecycle state.
     if (started_ ||
         thread_ != nullptr ||
         stopEvent_ != nullptr)
@@ -84,7 +85,6 @@ int WorkerHeartbeatThread::start(
         return WSAEALREADY;
     }
 
-    // STEP 2: Validate the socket and timeouts.
     if (socket_ == INVALID_SOCKET)
     {
         return WSAENOTSOCK;
@@ -99,7 +99,6 @@ int WorkerHeartbeatThread::start(
         return WSAEINVAL;
     }
 
-    // STEP 3: Create a manual-reset stop event.
     stopEvent_ =
         CreateEventW(
             nullptr,
@@ -121,7 +120,6 @@ int WorkerHeartbeatThread::start(
     sendTimeoutMs_ =
         sendTimeoutMs;
 
-    // STEP 4: Initialize heartbeat statistics.
     workingStatistics_ =
         WorkerHeartbeatStatistics{};
 
@@ -130,7 +128,6 @@ int WorkerHeartbeatThread::start(
 
     publishStatistics();
 
-    // STEP 5: Create the heartbeat thread.
     const uintptr_t threadHandle =
         _beginthreadex(
             nullptr,
@@ -155,8 +152,7 @@ int WorkerHeartbeatThread::start(
                 );
         }
 
-        stopEvent_ =
-            nullptr;
+        stopEvent_ = nullptr;
 
         return WSAENOBUFS;
     }
@@ -166,8 +162,7 @@ int WorkerHeartbeatThread::start(
             threadHandle
             );
 
-    started_ =
-        true;
+    started_ = true;
 
     return 0;
 }
@@ -177,7 +172,6 @@ int WorkerHeartbeatThread::stop() noexcept
 {
     if (thread_ != nullptr)
     {
-        // STEP 1: Interrupt periodic waiting.
         if (!SetEvent(stopEvent_))
         {
             return static_cast<int>(
@@ -185,8 +179,6 @@ int WorkerHeartbeatThread::stop() noexcept
                 );
         }
 
-        // STEP 2: Wait for heartbeat transmission
-        // to finish.
         const DWORD waitResult =
             WaitForSingleObject(
                 thread_,
@@ -202,7 +194,6 @@ int WorkerHeartbeatThread::stop() noexcept
                 : ERROR_INVALID_DATA;
         }
 
-        // STEP 3: Release the thread handle.
         if (!CloseHandle(thread_))
         {
             return static_cast<int>(
@@ -210,11 +201,9 @@ int WorkerHeartbeatThread::stop() noexcept
                 );
         }
 
-        thread_ =
-            nullptr;
+        thread_ = nullptr;
     }
 
-    // STEP 4: Release the stop event.
     if (stopEvent_ != nullptr)
     {
         if (!CloseHandle(stopEvent_))
@@ -224,8 +213,7 @@ int WorkerHeartbeatThread::stop() noexcept
                 );
         }
 
-        stopEvent_ =
-            nullptr;
+        stopEvent_ = nullptr;
     }
 
     const WorkerHeartbeatStatistics statistics =
@@ -290,8 +278,7 @@ unsigned WorkerHeartbeatThread::run() noexcept
     {
         while (true)
         {
-            // STEP 1: Wait for the next heartbeat interval.
-            // A stop signal interrupts this wait immediately.
+            // STEP 1: Wait for the heartbeat interval.
             const DWORD waitResult =
                 WaitForSingleObject(
                     stopEvent_,
@@ -315,7 +302,6 @@ unsigned WorkerHeartbeatThread::run() noexcept
                 break;
             }
 
-            // STEP 2: Prepare the heartbeat message.
             HeartbeatPayload heartbeat;
 
             std::size_t bytesSent = 0;
@@ -323,12 +309,9 @@ unsigned WorkerHeartbeatThread::run() noexcept
             int sendError = 0;
 
             {
-                // STEP 3: Protect the complete TCP frame.
-                // TP must use the same critical section.
+                // STEP 2: Protect the entire heartbeat frame.
                 SendLockGuard guard(sendLock_);
 
-                // Check shutdown again after acquiring
-                // the shared send lock.
                 const DWORD stopResult =
                     WaitForSingleObject(
                         stopEvent_,
@@ -352,7 +335,18 @@ unsigned WorkerHeartbeatThread::run() noexcept
                     break;
                 }
 
-                // STEP 4: Send the complete HEARTBEAT.
+                // STEP 3: Reject further sending after
+                // a failure in either worker thread.
+                if (sharedSendError_ != nullptr &&
+                    *sharedSendError_ != 0)
+                {
+                    workingStatistics_.lastError =
+                        *sharedSendError_;
+
+                    break;
+                }
+
+                // STEP 4: Send one complete HEARTBEAT.
                 try
                 {
                     sendError =
@@ -369,12 +363,16 @@ unsigned WorkerHeartbeatThread::run() noexcept
                         ERROR_UNHANDLED_EXCEPTION;
                 }
 
-                // STEP 5: Invalidate a failed TCP stream.
-                // Do not retry a partial message.
-                // The socket owner remains responsible
-                // for closing the socket.
+                // STEP 5: Publish the first send failure
+                // before releasing the shared send lock.
                 if (sendError != 0)
                 {
+                    if (sharedSendError_ != nullptr)
+                    {
+                        *sharedSendError_ =
+                            sendError;
+                    }
+
                     if (shutdown(
                         socket_,
                         SD_BOTH
@@ -392,7 +390,7 @@ unsigned WorkerHeartbeatThread::run() noexcept
                 }
             }
 
-            // STEP 6: Stop after a transmission failure.
+            // STEP 6: Stop after a failed transmission.
             if (sendError != 0)
             {
                 workingStatistics_.lastError =
@@ -417,12 +415,10 @@ unsigned WorkerHeartbeatThread::run() noexcept
     }
     catch (...)
     {
-        // Prevent exceptions from escaping the thread.
         workingStatistics_.lastError =
             ERROR_UNHANDLED_EXCEPTION;
     }
 
-    // STEP 8: Publish the final thread state.
     workingStatistics_.running =
         false;
 

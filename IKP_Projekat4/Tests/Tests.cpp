@@ -148,6 +148,9 @@ int main()
     std::cout << "\n[WORKER HEARTBEAT THREAD]\n";
     runWorkerHeartbeatThreadTests();
 
+    std::cout << "\n[WORKER THREAD INTEGRATION]\n";
+    runWorkerThreadIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

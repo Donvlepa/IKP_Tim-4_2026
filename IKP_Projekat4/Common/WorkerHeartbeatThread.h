@@ -23,14 +23,18 @@ struct WorkerHeartbeatStatistics
 };
 
 // Owns the worker heartbeat thread.
-// The socket and shared send lock are borrowed.
-// Both must remain valid until THB is stopped.
+// The socket, send lock and optional shared send error
+// are borrowed and must outlive the thread.
+//
+// All access to sharedSendError must be protected
+// by the same send critical section.
 class WorkerHeartbeatThread
 {
 public:
     WorkerHeartbeatThread(
         SOCKET socketHandle,
-        CRITICAL_SECTION& sendLock
+        CRITICAL_SECTION& sendLock,
+        int* sharedSendError = nullptr
     ) noexcept;
 
     ~WorkerHeartbeatThread() noexcept;
@@ -71,6 +75,9 @@ private:
 
     CRITICAL_SECTION& sendLock_;
 
+    // Shared terminal transmission error.
+    int* sharedSendError_;
+
     HANDLE stopEvent_ = nullptr;
 
     HANDLE thread_ = nullptr;
@@ -88,14 +95,11 @@ private:
 
     CRITICAL_SECTION statisticsLock_;
 
-    // Windows thread entry point.
     static unsigned __stdcall threadEntry(
         void* parameter
     );
 
-    // Executes the heartbeat sending loop.
     unsigned run() noexcept;
 
-    // Publishes thread-owned statistics.
     void publishStatistics() noexcept;
 };
