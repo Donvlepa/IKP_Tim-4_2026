@@ -42,6 +42,9 @@ struct TwrStatistics
     uint64_t rejectedResults = 0;
     uint64_t releasedWorkers = 0;
 
+    // Requests recovered directly by TWR.
+    uint64_t recoveredRequests = 0;
+
     int lastError = 0;
 };
 
@@ -58,13 +61,13 @@ public:
     ) noexcept;
 
     // Worker registry integration mode.
-    // RESULT messages are observed but not completed.
     TwrReceiver(
         ConnectionHandoff& handoff,
         WorkerRegistry& workerRegistry
     ) noexcept;
 
-    // Production mode with complete RESULT processing.
+    // Production mode with RESULT processing
+    // and unfinished assignment recovery.
     TwrReceiver(
         ConnectionHandoff& handoff,
         WorkerRegistry& workerRegistry,
@@ -142,23 +145,24 @@ private:
         std::size_t index
     );
 
-    // Registers the worker and assigns its session.
     int registerWorkerConnection(
         ConnectionContext& connection,
         uint64_t heartbeatTimeMs
     );
 
-    // Updates the worker registry and diagnostic state.
     bool handleHeartbeat(
         WorkerSlot& worker
     ) noexcept;
 
-    // Completes a valid result and releases its worker.
-    // Stale results are ignored without releasing workers.
-    // Returns a nonzero value on internal failure.
     int handleResult(
         WorkerSlot& worker,
         const ResultPayload& result
+    ) noexcept;
+
+    // Invalidates the original session and recovers
+    // its unfinished request before socket closure.
+    void invalidateConnection(
+        ConnectionContext& connection
     ) noexcept;
 
     void closeWorker(

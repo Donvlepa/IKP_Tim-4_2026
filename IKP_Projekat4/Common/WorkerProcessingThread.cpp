@@ -14,7 +14,7 @@ namespace
 {
     constexpr uint32_t RECEIVE_WAIT_MS = 50;
 
-    // Protects a complete TCP message send.
+    // Protects complete TCP transmissions.
     class SendLockGuard
     {
     public:
@@ -47,10 +47,12 @@ namespace
 // Initializes worker processing resources.
 WorkerProcessingThread::WorkerProcessingThread(
     SOCKET socketHandle,
-    CRITICAL_SECTION& sendLock
+    CRITICAL_SECTION& sendLock,
+    int* sharedSendError
 ) noexcept
     : socket_(socketHandle),
-    sendLock_(sendLock)
+    sendLock_(sendLock),
+    sharedSendError_(sharedSendError)
 {
     InitializeCriticalSection(
         &statisticsLock_
@@ -74,7 +76,7 @@ noexcept
     );
 }
 
-// Starts the worker processing thread.
+// Starts the processing thread.
 int WorkerProcessingThread::start(
     uint32_t sendTimeoutMs
 ) noexcept
@@ -111,12 +113,14 @@ int WorkerProcessingThread::start(
             );
     }
 
-    sendTimeoutMs_ = sendTimeoutMs;
+    sendTimeoutMs_ =
+        sendTimeoutMs;
 
     workingStatistics_ =
         WorkerProcessingStatistics{};
 
-    workingStatistics_.running = true;
+    workingStatistics_.running =
+        true;
 
     publishStatistics();
 
@@ -132,7 +136,8 @@ int WorkerProcessingThread::start(
 
     if (threadHandle == 0)
     {
-        workingStatistics_.running = false;
+        workingStatistics_.running =
+            false;
 
         publishStatistics();
 
@@ -244,6 +249,20 @@ noexcept
     );
 }
 
+// Reads the shared terminal send error.
+int WorkerProcessingThread::getSharedSendError()
+noexcept
+{
+    if (sharedSendError_ == nullptr)
+    {
+        return 0;
+    }
+
+    SendLockGuard guard(sendLock_);
+
+    return *sharedSendError_;
+}
+
 // Windows thread entry point.
 unsigned __stdcall WorkerProcessingThread::threadEntry(
     void* parameter
@@ -313,8 +332,9 @@ int WorkerProcessingThread::processMessage(
         return ERROR_INVALID_DATA;
     }
 
-    // STEP 2: Validate message type and version.
+    // STEP 2: Validate the message type and version.
     if (header.type != MessageType::ASSIGN ||
+
         header.version !=
         Constants::PROTOCOL_VERSION)
     {
@@ -357,38 +377,73 @@ int WorkerProcessingThread::processMessage(
         workingStatistics_.lastAttemptId =
             result.attemptId;
 
-        // STEP 4: Consume ASSIGN after processing.
-        // RESULT uses an independent local buffer.
+        // STEP 4: Consume the processed ASSIGN.
         if (!receiver.consumeMessage())
         {
             return ERROR_INVALID_DATA;
         }
 
-        // STEP 5: Send the complete RESULT under CS_SEND.
         std::size_t bytesSent = 0;
 
-        int sendError = 0;
-
+        // STEP 5: Protect the entire RESULT transmission.
         {
             SendLockGuard guard(sendLock_);
 
-            sendError =
-                MessageIO::sendMessage(
+            // A heartbeat failure invalidates the shared stream.
+            if (sharedSendError_ != nullptr &&
+                *sharedSendError_ != 0)
+            {
+                return *sharedSendError_;
+            }
+
+            int sendError = 0;
+
+            try
+            {
+                sendError =
+                    MessageIO::sendMessage(
+                        socket_,
+                        result,
+                        bytesSent,
+                        sendTimeoutMs_
+                    );
+            }
+            catch (...)
+            {
+                sendError =
+                    ERROR_UNHANDLED_EXCEPTION;
+            }
+
+            // STEP 6: Invalidate the failed TCP stream
+            // before releasing CS_SEND.
+            if (sendError != 0)
+            {
+                if (sharedSendError_ != nullptr)
+                {
+                    *sharedSendError_ =
+                        sendError;
+                }
+
+                if (shutdown(
                     socket_,
-                    result,
-                    bytesSent,
-                    sendTimeoutMs_
-                );
+                    SD_BOTH
+                ) == SOCKET_ERROR)
+                {
+                    const int error =
+                        WSAGetLastError();
+
+                    if (error != WSAENOTCONN)
+                    {
+                        workingStatistics_.shutdownError =
+                            error;
+                    }
+                }
+
+                return sendError;
+            }
         }
 
-        // A failed or partial transmission is terminal.
-        // Never retry a message on a damaged TCP stream.
-        if (sendError != 0)
-        {
-            return sendError;
-        }
-
-        // STEP 6: Publish successful send statistics.
+        // STEP 7: Record successful transmission.
         ++workingStatistics_.sentResults;
 
         workingStatistics_.totalBytesSent +=
@@ -401,12 +456,11 @@ int WorkerProcessingThread::processMessage(
         return 0;
 }
 
-// Executes the worker processing loop.
+// Executes the processing loop.
 unsigned WorkerProcessingThread::run() noexcept
 {
     try
     {
-        // Preserve TCP receive state across iterations.
         MessageReceiver receiver;
 
         while (true)
@@ -435,7 +489,19 @@ unsigned WorkerProcessingThread::run() noexcept
                 break;
             }
 
-            // STEP 2: Receive a complete message.
+            // STEP 2: Stop after a shared transmission failure.
+            const int sharedError =
+                getSharedSendError();
+
+            if (sharedError != 0)
+            {
+                workingStatistics_.lastError =
+                    sharedError;
+
+                break;
+            }
+
+            // STEP 3: Receive a complete message.
             int socketError = 0;
 
             const ReceiveStatus status =
@@ -446,7 +512,6 @@ unsigned WorkerProcessingThread::run() noexcept
 
             int result = 0;
 
-            // STEP 3: Handle the reception outcome.
             switch (status)
             {
             case ReceiveStatus::MessageReady:
@@ -495,7 +560,7 @@ unsigned WorkerProcessingThread::run() noexcept
                 break;
             }
 
-            // STEP 4: Stop on a terminal error.
+            // STEP 4: Stop on a terminal processing error.
             if (result != 0)
             {
                 workingStatistics_.lastError =
@@ -517,8 +582,8 @@ unsigned WorkerProcessingThread::run() noexcept
             ERROR_UNHANDLED_EXCEPTION;
     }
 
-    // The owner closes the socket after joining TP.
-    workingStatistics_.running = false;
+    workingStatistics_.running =
+        false;
 
     publishStatistics();
 

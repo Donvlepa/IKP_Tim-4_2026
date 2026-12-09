@@ -13,6 +13,7 @@
 #include "Payloads.h"
 #include "Constants.h"
 #include "WorkerProcessingThread.h"
+#include "WorkerHeartbeatThread.h"
 
 namespace
 {
@@ -21,7 +22,7 @@ namespace
 
     volatile LONG shutdownRequested = 0;
 
-    // Owns the shared worker send critical section.
+    // Owns the shared worker sending critical section.
     class WorkerSendLock
     {
     public:
@@ -118,7 +119,6 @@ namespace
                     *current - '0'
                     );
 
-            // Prevent unsigned integer overflow.
             if (value >
                 (UINT64_MAX - digit) / 10)
             {
@@ -139,9 +139,10 @@ namespace
         return true;
     }
 
-    // Prints worker processing statistics.
+    // Prints processing and heartbeat statistics.
     void printStatistics(
-        const WorkerProcessingStatistics& statistics
+        const WorkerProcessingStatistics& tp,
+        const WorkerHeartbeatStatistics& thb
     )
     {
         std::cout
@@ -149,51 +150,112 @@ namespace
             << "      WORKER STATISTICS\n"
             << "================================\n"
 
+            << "\n[TP]\n"
+
             << "TP running: "
-            << (statistics.running
-                ? "YES"
-                : "NO")
+            << (tp.running ? "YES" : "NO")
             << "\n"
 
             << "Received assignments: "
-            << statistics.receivedAssignments
+            << tp.receivedAssignments
             << "\n"
 
             << "Processed assignments: "
-            << statistics.processedAssignments
+            << tp.processedAssignments
             << "\n"
 
             << "Sent results: "
-            << statistics.sentResults
+            << tp.sentResults
             << "\n"
 
             << "Total RESULT bytes sent: "
-            << statistics.totalBytesSent
+            << tp.totalBytesSent
             << "\n"
 
             << "Last request ID: "
-            << statistics.lastRequestId
+            << tp.lastRequestId
             << "\n"
 
             << "Last attempt ID: "
-            << statistics.lastAttemptId
+            << tp.lastAttemptId
             << "\n"
 
             << "Peer closed: "
-            << (statistics.peerClosed
-                ? "YES"
-                : "NO")
+            << (tp.peerClosed ? "YES" : "NO")
+            << "\n"
+
+            << "Shutdown error: "
+            << tp.shutdownError
             << "\n"
 
             << "Last error: "
-            << statistics.lastError
+            << tp.lastError
+            << "\n"
+
+            << "\n[THB]\n"
+
+            << "THB running: "
+            << (thb.running ? "YES" : "NO")
+            << "\n"
+
+            << "Heartbeat interval: "
+            << Constants::HEARTBEAT_INTERVAL_MS
+            << " ms\n"
+
+            << "Sent heartbeats: "
+            << thb.sentHeartbeats
+            << "\n"
+
+            << "Total HEARTBEAT bytes sent: "
+            << thb.totalBytesSent
+            << "\n"
+
+            << "Last heartbeat at: "
+            << thb.lastHeartbeatAtMs
+            << " ms\n"
+
+            << "Shutdown error: "
+            << thb.shutdownError
+            << "\n"
+
+            << "Last error: "
+            << thb.lastError
             << "\n"
 
             << "================================\n";
     }
 
-    // Runs the worker subsystem.
-    int runWorker(uint64_t workerId)
+    // Reports the outcome of a thread shutdown.
+    void reportStopResult(
+        const char* threadName,
+        int result,
+        int& exitCode
+    )
+    {
+        if (result != 0)
+        {
+            std::cerr
+                << "[ERROR] "
+                << threadName
+                << " stopped with an error."
+                << " Error: "
+                << result << "\n";
+
+            exitCode = 1;
+        }
+        else
+        {
+            std::cout
+                << "[WR] "
+                << threadName
+                << " thread stopped successfully.\n";
+        }
+    }
+
+    // Runs both functional worker threads.
+    int runWorker(
+        uint64_t workerId
+    )
     {
         // STEP 1: Connect to the Load Balancer.
         TcpClient client;
@@ -223,7 +285,7 @@ namespace
         std::cout
             << "[WR] Connected to Load Balancer.\n";
 
-        // STEP 2: Register the worker.
+        // STEP 2: Register the worker before starting threads.
         RegisterWrPayload registration;
 
         registration.workerId =
@@ -254,19 +316,30 @@ namespace
             << "[WR] Registration bytes: "
             << bytesSent << "\n";
 
-        // STEP 3: Initialize CS_SEND.
+        // STEP 3: Initialize shared sending resources.
+        // Both resources must outlive TP and THB.
         WorkerSendLock sendLock;
+
+        int sharedSendError = 0;
 
         int exitCode = 0;
 
         {
-            // STEP 4: Create and start TP.
             WorkerProcessingThread tp(
                 client.getSocket(),
-                sendLock.get()
+                sendLock.get(),
+                &sharedSendError
             );
 
-            result = tp.start();
+            WorkerHeartbeatThread thb(
+                client.getSocket(),
+                sendLock.get(),
+                &sharedSendError
+            );
+
+            // STEP 4: Start the processing thread.
+            result =
+                tp.start();
 
             if (result != 0)
             {
@@ -279,31 +352,100 @@ namespace
             }
 
             std::cout
-                << "[WR] TP thread started successfully.\n"
+                << "[WR] TP thread started successfully.\n";
+
+            // STEP 5: Start the heartbeat thread.
+            result =
+                thb.start();
+
+            if (result != 0)
+            {
+                std::cerr
+                    << "[ERROR] THB startup failed."
+                    << " Error: "
+                    << result << "\n";
+
+                reportStopResult(
+                    "TP",
+                    tp.stop(),
+                    exitCode
+                );
+
+                return 1;
+            }
+
+            std::cout
+                << "[WR] THB thread started successfully.\n"
+
                 << "[WR] Request processing enabled.\n"
-                << "[WR] Heartbeat sending is not enabled yet.\n"
+
+                << "[WR] Heartbeat sending enabled.\n"
+
+                << "[WR] Heartbeat interval: "
+                << Constants::HEARTBEAT_INTERVAL_MS
+                << " ms\n"
+
                 << "[WR] Press Ctrl+C to stop the worker.\n";
 
-            uint64_t previousResults = 0;
+            WorkerProcessingStatistics previousTp =
+                tp.getStatistics();
 
-            // STEP 5: Monitor the processing thread.
+            WorkerHeartbeatStatistics previousThb =
+                thb.getStatistics();
+
+            printStatistics(
+                previousTp,
+                previousThb
+            );
+
+            // STEP 6: Monitor both worker threads.
             while (!isShutdownRequested())
             {
-                const WorkerProcessingStatistics statistics =
+                const WorkerProcessingStatistics currentTp =
                     tp.getStatistics();
 
-                if (statistics.sentResults !=
-                    previousResults)
+                const WorkerHeartbeatStatistics currentThb =
+                    thb.getStatistics();
+
+                if (currentTp.sentResults !=
+                    previousTp.sentResults ||
+
+                    currentThb.sentHeartbeats !=
+                    previousThb.sentHeartbeats ||
+
+                    currentTp.running !=
+                    previousTp.running ||
+
+                    currentThb.running !=
+                    previousThb.running ||
+
+                    currentTp.lastError !=
+                    previousTp.lastError ||
+
+                    currentThb.lastError !=
+                    previousThb.lastError)
                 {
                     printStatistics(
-                        statistics
+                        currentTp,
+                        currentThb
                     );
 
-                    previousResults =
-                        statistics.sentResults;
+                    previousTp =
+                        currentTp;
+
+                    previousThb =
+                        currentThb;
                 }
 
-                if (!statistics.running)
+                // Either terminated thread ends the session.
+                if (!currentTp.running ||
+                    !currentThb.running ||
+
+                    currentTp.lastError != 0 ||
+                    currentThb.lastError != 0 ||
+
+                    currentTp.shutdownError != 0 ||
+                    currentThb.shutdownError != 0)
                 {
                     break;
                 }
@@ -311,45 +453,77 @@ namespace
                 Sleep(100);
             }
 
-            // STEP 6: Stop TP and wait for completion.
+            // STEP 7: Stop both threads before socket closure.
             std::cout
-                << "\n[WR] Stopping TP thread...\n";
+                << "\n[WR] Stopping THB thread...\n";
 
-            result = tp.stop();
-
-            const WorkerProcessingStatistics finalStatistics =
-                tp.getStatistics();
-
-            printStatistics(
-                finalStatistics
+            reportStopResult(
+                "THB",
+                thb.stop(),
+                exitCode
             );
 
-            if (result != 0)
-            {
-                std::cerr
-                    << "[ERROR] TP stopped with an error."
-                    << " Error: "
-                    << result << "\n";
+            std::cout
+                << "[WR] Stopping TP thread...\n";
 
-                exitCode = 1;
-            }
-            else
-            {
-                std::cout
-                    << "[WR] TP thread stopped successfully.\n";
-            }
+            reportStopResult(
+                "TP",
+                tp.stop(),
+                exitCode
+            );
 
-            if (finalStatistics.peerClosed)
+            const WorkerProcessingStatistics finalTp =
+                tp.getStatistics();
+
+            const WorkerHeartbeatStatistics finalThb =
+                thb.getStatistics();
+
+            printStatistics(
+                finalTp,
+                finalThb
+            );
+
+            if (finalTp.peerClosed)
             {
                 std::cout
                     << "[WR] Load Balancer closed the connection.\n";
             }
 
-            // TP is destroyed before the socket.
+            if (finalTp.shutdownError != 0 ||
+                finalThb.shutdownError != 0)
+            {
+                exitCode = 1;
+            }
+
+            // Both threads are destroyed before
+            // the shared resources and socket.
         }
 
-        // STEP 7: Close the TCP connection.
-        result = client.disconnect();
+        // STEP 8: Read shared error under CS_SEND.
+        EnterCriticalSection(
+            &sendLock.get()
+        );
+
+        const int finalSendError =
+            sharedSendError;
+
+        LeaveCriticalSection(
+            &sendLock.get()
+        );
+
+        if (finalSendError != 0)
+        {
+            std::cerr
+                << "[ERROR] Worker TCP stream failed."
+                << " Error: "
+                << finalSendError << "\n";
+
+            exitCode = 1;
+        }
+
+        // STEP 9: Close the TCP connection.
+        result =
+            client.disconnect();
 
         if (result != 0)
         {
@@ -370,17 +544,20 @@ namespace
     }
 }
 
-int main(int argc, char* argv[])
+int main(
+    int argc,
+    char* argv[]
+)
 {
     std::cout
         << "================================\n"
         << "             WORKER             \n"
         << "================================\n\n";
 
-    // STEP 1: Read the worker identifier.
     uint64_t workerId = 1;
 
     if (argc > 2 ||
+
         (argc == 2 &&
             !parseWorkerId(
                 argv[1],
@@ -397,7 +574,7 @@ int main(int argc, char* argv[])
         << "[WR] Worker ID: "
         << workerId << "\n";
 
-    // STEP 2: Initialize Winsock.
+    // Initialize Winsock.
     WinsockContext winsock;
 
     int result =
@@ -416,7 +593,7 @@ int main(int argc, char* argv[])
     std::cout
         << "[WR] Winsock initialized successfully.\n";
 
-    // STEP 3: Register the console shutdown handler.
+    // Register the console shutdown handler.
     if (!SetConsoleCtrlHandler(
         consoleControlHandler,
         TRUE))
@@ -429,12 +606,13 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // STEP 4: Run the worker.
+    // Execute the worker lifecycle.
     int exitCode =
         runWorker(workerId);
 
-    // STEP 5: Release Winsock resources.
-    result = winsock.cleanup();
+    // Release Winsock after thread and socket cleanup.
+    result =
+        winsock.cleanup();
 
     if (result != 0)
     {
@@ -460,6 +638,11 @@ int main(int argc, char* argv[])
     {
         std::cout
             << "[WR] Worker stopped successfully.\n";
+    }
+    else
+    {
+        std::cerr
+            << "[WR] Worker stopped with an error.\n";
     }
 
     return exitCode;

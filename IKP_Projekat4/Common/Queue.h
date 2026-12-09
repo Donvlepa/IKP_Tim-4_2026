@@ -65,7 +65,7 @@ public:
             tail = newNode;
         }
 
-        count++;
+        ++count;
 
         return true;
     }
@@ -91,7 +91,7 @@ public:
             tail = newNode;
         }
 
-        count++;
+        ++count;
 
         return true;
     }
@@ -117,7 +117,7 @@ public:
 
         delete oldHead;
 
-        count--;
+        --count;
 
         return true;
     }
@@ -133,6 +133,57 @@ public:
         value = head->value;
 
         return true;
+    }
+
+    // Removes elements selected by the supplied predicate.
+    //
+    // Preserves the relative order of remaining elements.
+    // Does not allocate memory.
+    // External synchronization is required.
+    template<typename Predicate>
+    std::size_t removeIf(Predicate predicate)
+    {
+        std::size_t removed = 0;
+
+        Node* previous = nullptr;
+
+        Node* current = head;
+
+        while (current != nullptr)
+        {
+            Node* next = current->next;
+
+            if (predicate(current->value))
+            {
+                if (previous == nullptr)
+                {
+                    head = next;
+                }
+                else
+                {
+                    previous->next = next;
+                }
+
+                if (tail == current)
+                {
+                    tail = previous;
+                }
+
+                delete current;
+
+                --count;
+
+                ++removed;
+            }
+            else
+            {
+                previous = current;
+            }
+
+            current = next;
+        }
+
+        return removed;
     }
 
     // Checks whether the queue is empty.

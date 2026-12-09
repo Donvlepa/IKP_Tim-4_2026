@@ -3,7 +3,6 @@
 #include <winsock2.h>
 #include <Windows.h>
 #include <process.h>
-
 #include <exception>
 
 #include "TwrReceiver.h"
@@ -35,9 +34,7 @@ TwrReceiver::TwrReceiver(
     publishedStatistics_{},
     publishedWorkers_{}
 {
-    InitializeCriticalSection(
-        &statisticsLock_
-    );
+    InitializeCriticalSection(&statisticsLock_);
 }
 
 // Initializes TWR with a shared worker registry.
@@ -47,23 +44,18 @@ TwrReceiver::TwrReceiver(
 ) noexcept
     : TwrReceiver(handoff)
 {
-    workerRegistry_ =
-        &workerRegistry;
+    workerRegistry_ = &workerRegistry;
 }
 
-// Initializes TWR with both shared registries.
+// Initializes production RESULT processing and recovery.
 TwrReceiver::TwrReceiver(
     ConnectionHandoff& handoff,
     WorkerRegistry& workerRegistry,
     RequestRegistry& requestRegistry
 ) noexcept
-    : TwrReceiver(
-        handoff,
-        workerRegistry
-    )
+    : TwrReceiver(handoff, workerRegistry)
 {
-    requestRegistry_ =
-        &requestRegistry;
+    requestRegistry_ = &requestRegistry;
 }
 
 // Stops TWR before releasing shared resources.
@@ -77,12 +69,10 @@ TwrReceiver::~TwrReceiver() noexcept
         std::terminate();
     }
 
-    DeleteCriticalSection(
-        &statisticsLock_
-    );
+    DeleteCriticalSection(&statisticsLock_);
 }
 
-// Starts the TWR thread.
+// Starts the receiver thread.
 int TwrReceiver::start()
 {
     if (thread_ != nullptr ||
@@ -114,8 +104,7 @@ int TwrReceiver::start()
             : WSAEINVAL;
     }
 
-    workingStatistics_ =
-        TwrStatistics{};
+    workingStatistics_ = TwrStatistics{};
 
     publishStatistics();
 
@@ -128,9 +117,7 @@ int TwrReceiver::start()
 
     if (stopEvent_ == nullptr)
     {
-        return static_cast<int>(
-            GetLastError()
-            );
+        return static_cast<int>(GetLastError());
     }
 
     const uintptr_t threadHandle =
@@ -145,7 +132,10 @@ int TwrReceiver::start()
 
     if (threadHandle == 0)
     {
-        CloseHandle(stopEvent_);
+        if (!CloseHandle(stopEvent_))
+        {
+            return static_cast<int>(GetLastError());
+        }
 
         stopEvent_ = nullptr;
 
@@ -153,9 +143,7 @@ int TwrReceiver::start()
     }
 
     thread_ =
-        reinterpret_cast<HANDLE>(
-            threadHandle
-            );
+        reinterpret_cast<HANDLE>(threadHandle);
 
     return 0;
 }
@@ -167,9 +155,7 @@ int TwrReceiver::stop() noexcept
     {
         if (!SetEvent(stopEvent_))
         {
-            return static_cast<int>(
-                GetLastError()
-                );
+            return static_cast<int>(GetLastError());
         }
 
         const DWORD waitResult =
@@ -181,17 +167,13 @@ int TwrReceiver::stop() noexcept
         if (waitResult != WAIT_OBJECT_0)
         {
             return waitResult == WAIT_FAILED
-                ? static_cast<int>(
-                    GetLastError()
-                    )
+                ? static_cast<int>(GetLastError())
                 : WSAEINVAL;
         }
 
         if (!CloseHandle(thread_))
         {
-            return static_cast<int>(
-                GetLastError()
-                );
+            return static_cast<int>(GetLastError());
         }
 
         thread_ = nullptr;
@@ -201,24 +183,20 @@ int TwrReceiver::stop() noexcept
     {
         if (!CloseHandle(stopEvent_))
         {
-            return static_cast<int>(
-                GetLastError()
-                );
+            return static_cast<int>(GetLastError());
         }
 
         stopEvent_ = nullptr;
     }
 
-    int result =
-        getStatistics().lastError;
+    int result = getStatistics().lastError;
 
     // Release connections that were never adopted.
     if (handoff_.isSealed())
     {
         ConnectionContext* connection = nullptr;
 
-        while ((connection = handoff_.tryPop())
-            != nullptr)
+        while ((connection = handoff_.tryPop()) != nullptr)
         {
             const int cleanupResult =
                 connection->close();
@@ -251,19 +229,14 @@ int TwrReceiver::stop() noexcept
 }
 
 // Returns synchronized statistics.
-TwrStatistics TwrReceiver::getStatistics()
-noexcept
+TwrStatistics TwrReceiver::getStatistics() noexcept
 {
-    EnterCriticalSection(
-        &statisticsLock_
-    );
+    EnterCriticalSection(&statisticsLock_);
 
     const TwrStatistics result =
         publishedStatistics_;
 
-    LeaveCriticalSection(
-        &statisticsLock_
-    );
+    LeaveCriticalSection(&statisticsLock_);
 
     return result;
 }
@@ -279,31 +252,21 @@ bool TwrReceiver::getWorker(
         return false;
     }
 
-    EnterCriticalSection(
-        &statisticsLock_
-    );
+    EnterCriticalSection(&statisticsLock_);
 
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
-        if (publishedWorkers_[i].workerId ==
-            workerId)
+        if (publishedWorkers_[i].workerId == workerId)
         {
-            information =
-                publishedWorkers_[i];
+            information = publishedWorkers_[i];
 
-            LeaveCriticalSection(
-                &statisticsLock_
-            );
+            LeaveCriticalSection(&statisticsLock_);
 
             return true;
         }
     }
 
-    LeaveCriticalSection(
-        &statisticsLock_
-    );
+    LeaveCriticalSection(&statisticsLock_);
 
     return false;
 }
@@ -311,29 +274,21 @@ bool TwrReceiver::getWorker(
 // Publishes a consistent diagnostic snapshot.
 void TwrReceiver::publishStatistics() noexcept
 {
-    EnterCriticalSection(
-        &statisticsLock_
-    );
+    EnterCriticalSection(&statisticsLock_);
 
-    publishedStatistics_ =
-        workingStatistics_;
+    publishedStatistics_ = workingStatistics_;
 
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         publishedWorkers_[i] =
             workers_[i].information;
     }
 
-    LeaveCriticalSection(
-        &statisticsLock_
-    );
+    LeaveCriticalSection(&statisticsLock_);
 }
 
 // Checks the shutdown event.
-bool TwrReceiver::shutdownRequested()
-const noexcept
+bool TwrReceiver::shutdownRequested() const noexcept
 {
     return WaitForSingleObject(
         stopEvent_,
@@ -347,9 +302,7 @@ unsigned __stdcall TwrReceiver::threadEntry(
 )
 {
     TwrReceiver* receiver =
-        static_cast<TwrReceiver*>(
-            parameter
-            );
+        static_cast<TwrReceiver*>(parameter);
 
     return receiver->run();
 }
@@ -361,14 +314,12 @@ unsigned TwrReceiver::run()
     {
         while (!shutdownRequested())
         {
-            const int result =
-                pollOnce();
+            const int result = pollOnce();
 
             if (result != 0 &&
                 workingStatistics_.lastError == 0)
             {
-                workingStatistics_.lastError =
-                    result;
+                workingStatistics_.lastError = result;
             }
 
             publishStatistics();
@@ -385,15 +336,10 @@ unsigned TwrReceiver::run()
             ERROR_UNHANDLED_EXCEPTION;
     }
 
-    // Close only sockets owned by TWR.
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    // TWR remains the sole owner of worker sockets.
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
-        closeWorker(
-            i,
-            false
-        );
+        closeWorker(i, false);
     }
 
     publishStatistics();
@@ -414,31 +360,29 @@ int TwrReceiver::pollOnce()
     // STEP 1: Check registry health.
     if (workerRegistry_ != nullptr)
     {
-        const int registryError =
+        const int error =
             workerRegistry_->getFatalError();
 
-        if (registryError != 0)
+        if (error != 0)
         {
-            return registryError;
+            return error;
         }
     }
 
     if (requestRegistry_ != nullptr)
     {
-        const int registryError =
+        const int error =
             requestRegistry_->getFatalError();
 
-        if (registryError != 0)
+        if (error != 0)
         {
-            return registryError;
+            return error;
         }
     }
 
-    // Checks whether a connection still belongs
-    // to the currently registered worker session.
+    // Checks the exact worker connection session.
     const auto isSessionActive =
-        [this](
-            const ConnectionContext& connection)
+        [this](const ConnectionContext& connection)
         {
             if (workerRegistry_ == nullptr)
             {
@@ -465,10 +409,8 @@ int TwrReceiver::pollOnce()
                 connection.getSocket();
         };
 
-    // STEP 2: Remove invalidated worker sessions.
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    // STEP 2: Close sessions invalidated by TM or TD.
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         if (shutdownRequested())
         {
@@ -481,10 +423,7 @@ int TwrReceiver::pollOnce()
         if (connection != nullptr &&
             !isSessionActive(*connection))
         {
-            closeWorker(
-                i,
-                false
-            );
+            closeWorker(i, false);
         }
 
         if (workingStatistics_.lastError != 0)
@@ -503,12 +442,12 @@ int TwrReceiver::pollOnce()
 
     if (workerRegistry_ != nullptr)
     {
-        const int registryError =
+        const int error =
             workerRegistry_->getFatalError();
 
-        if (registryError != 0)
+        if (error != 0)
         {
-            return registryError;
+            return error;
         }
     }
 
@@ -524,9 +463,7 @@ int TwrReceiver::pollOnce()
 
     bool hasBufferedWork = false;
 
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         ConnectionContext* connection =
             workers_[i].connection;
@@ -558,27 +495,21 @@ int TwrReceiver::pollOnce()
 
         if (result == WAIT_FAILED)
         {
-            return static_cast<int>(
-                GetLastError()
-                );
+            return static_cast<int>(GetLastError());
         }
 
         return 0;
     }
 
     const uint32_t timeoutMs =
-        hasBufferedWork ||
-        !handoff_.isEmpty()
-
+        hasBufferedWork || !handoff_.isEmpty()
         ? 0
         : SELECT_TIMEOUT_MS;
 
     timeval timeout = {};
 
     timeout.tv_sec =
-        static_cast<long>(
-            timeoutMs / 1000
-            );
+        static_cast<long>(timeoutMs / 1000);
 
     timeout.tv_usec =
         static_cast<long>(
@@ -605,10 +536,8 @@ int TwrReceiver::pollOnce()
         return 0;
     }
 
-    // STEP 6: Process ready worker connections.
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    // STEP 6: Process ready and buffered connections.
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         if (shutdownRequested())
         {
@@ -623,14 +552,10 @@ int TwrReceiver::pollOnce()
             continue;
         }
 
-        // A session may have been invalidated
-        // while TWR was waiting inside select().
+        // A session may expire while select is waiting.
         if (!isSessionActive(*connection))
         {
-            closeWorker(
-                i,
-                false
-            );
+            closeWorker(i, false);
         }
         else
         {
@@ -666,6 +591,27 @@ int TwrReceiver::registerWorkerConnection(
 {
     if (workerRegistry_ != nullptr)
     {
+        // STEP 1: Reclaim stale queue capacity before
+        // production worker registration.
+        //
+        // Standalone diagnostic modes retain their
+        // original queue behavior.
+        if (requestRegistry_ != nullptr)
+        {
+            std::size_t removed = 0;
+
+            const int cleanupError =
+                workerRegistry_->purgeStaleFreeWorkers(
+                    removed
+                );
+
+            if (cleanupError != 0)
+            {
+                return cleanupError;
+            }
+        }
+
+        // STEP 2: Register the new worker session.
         uint64_t sessionId = 0;
 
         const int result =
@@ -676,16 +622,12 @@ int TwrReceiver::registerWorkerConnection(
                 sessionId
             );
 
-        // A nonzero session identifies committed state,
-        // even if semaphore signaling failed afterward.
-        connection.sessionId =
-            sessionId;
+        connection.sessionId = sessionId;
 
         return result;
     }
 
-    if (workerExists(
-        connection.workerId))
+    if (workerExists(connection.workerId))
     {
         return WSAEALREADY;
     }
@@ -695,8 +637,7 @@ int TwrReceiver::registerWorkerConnection(
         return WSAENOBUFS;
     }
 
-    connection.sessionId =
-        nextSessionId_++;
+    connection.sessionId = nextSessionId_++;
 
     return 0;
 }
@@ -704,9 +645,7 @@ int TwrReceiver::registerWorkerConnection(
 // Takes ownership of worker connections from TUR.
 void TwrReceiver::adoptConnections()
 {
-    for (int i = 0;
-        i < MAX_HANDOFFS_PER_POLL;
-        ++i)
+    for (int i = 0; i < MAX_HANDOFFS_PER_POLL; ++i)
     {
         if (shutdownRequested())
         {
@@ -727,6 +666,7 @@ void TwrReceiver::adoptConnections()
             ConnectionRole::Worker ||
 
             connection->workerId == 0 ||
+
             connection->sessionId != 0)
         {
             connection->sessionId = 0;
@@ -736,8 +676,7 @@ void TwrReceiver::adoptConnections()
             continue;
         }
 
-        const std::size_t slot =
-            findFreeSlot();
+        const std::size_t slot = findFreeSlot();
 
         if (slot == MAX_WORKERS)
         {
@@ -749,23 +688,37 @@ void TwrReceiver::adoptConnections()
         const uint64_t heartbeatTimeMs =
             GetTickCount64();
 
-        const int result =
-            registerWorkerConnection(
-                *connection,
-                heartbeatTimeMs
-            );
+        int result = 0;
+
+        try
+        {
+            result =
+                registerWorkerConnection(
+                    *connection,
+                    heartbeatTimeMs
+                );
+        }
+        catch (...)
+        {
+            workingStatistics_.lastError =
+                ERROR_UNHANDLED_EXCEPTION;
+
+            rejectConnection(connection);
+
+            return;
+        }
 
         if (result != 0)
         {
             if (workerRegistry_ != nullptr)
             {
-                const int fatalError =
+                const int error =
                     workerRegistry_->getFatalError();
 
-                if (fatalError != 0)
+                if (error != 0)
                 {
                     workingStatistics_.lastError =
-                        fatalError;
+                        error;
                 }
             }
 
@@ -779,17 +732,13 @@ void TwrReceiver::adoptConnections()
             continue;
         }
 
-        // Store the owned connection locally.
         connection->needsDrain = true;
 
-        WorkerSlot& worker =
-            workers_[slot];
+        WorkerSlot& worker = workers_[slot];
 
-        worker.connection =
-            connection;
+        worker.connection = connection;
 
-        worker.information =
-            TwrWorkerInfo{};
+        worker.information = TwrWorkerInfo{};
 
         worker.information.workerId =
             connection->workerId;
@@ -848,8 +797,7 @@ void TwrReceiver::processWorker(
     std::size_t index
 )
 {
-    WorkerSlot& worker =
-        workers_[index];
+    WorkerSlot& worker = workers_[index];
 
     ConnectionContext* connection =
         worker.connection;
@@ -861,9 +809,7 @@ void TwrReceiver::processWorker(
 
     connection->needsDrain = false;
 
-    for (int i = 0;
-        i < MAX_MESSAGES_PER_POLL;
-        ++i)
+    for (int i = 0; i < MAX_MESSAGES_PER_POLL; ++i)
     {
         if (shutdownRequested())
         {
@@ -878,33 +824,22 @@ void TwrReceiver::processWorker(
                 socketError
             );
 
-        if (status ==
-            ReceiveStatus::WouldBlock)
+        if (status == ReceiveStatus::WouldBlock)
         {
             return;
         }
 
-        if (status ==
-            ReceiveStatus::ConnectionClosed ||
-
-            status ==
-            ReceiveStatus::SocketError)
+        if (status == ReceiveStatus::ConnectionClosed ||
+            status == ReceiveStatus::SocketError)
         {
-            closeWorker(
-                index,
-                false
-            );
+            closeWorker(index, false);
 
             return;
         }
 
-        if (status !=
-            ReceiveStatus::MessageReady)
+        if (status != ReceiveStatus::MessageReady)
         {
-            closeWorker(
-                index,
-                true
-            );
+            closeWorker(index, true);
 
             return;
         }
@@ -917,17 +852,13 @@ void TwrReceiver::processWorker(
             header,
             payload))
         {
-            closeWorker(
-                index,
-                true
-            );
+            closeWorker(index, true);
 
             return;
         }
 
         // STEP 1: Handle HEARTBEAT.
-        if (header.type ==
-            MessageType::HEARTBEAT)
+        if (header.type == MessageType::HEARTBEAT)
         {
             HeartbeatPayload heartbeat;
 
@@ -936,27 +867,20 @@ void TwrReceiver::processWorker(
                 header.length,
                 heartbeat))
             {
-                closeWorker(
-                    index,
-                    true
-                );
+                closeWorker(index, true);
 
                 return;
             }
 
             if (!handleHeartbeat(worker))
             {
-                closeWorker(
-                    index,
-                    false
-                );
+                closeWorker(index, false);
 
                 return;
             }
         }
         // STEP 2: Handle RESULT.
-        else if (header.type ==
-            MessageType::RESULT)
+        else if (header.type == MessageType::RESULT)
         {
             ResultPayload result;
 
@@ -965,19 +889,13 @@ void TwrReceiver::processWorker(
                 header.length,
                 result))
             {
-                closeWorker(
-                    index,
-                    true
-                );
+                closeWorker(index, true);
 
                 return;
             }
 
             const int resultError =
-                handleResult(
-                    worker,
-                    result
-                );
+                handleResult(worker, result);
 
             if (resultError != 0)
             {
@@ -989,10 +907,7 @@ void TwrReceiver::processWorker(
         }
         else
         {
-            closeWorker(
-                index,
-                true
-            );
+            closeWorker(index, true);
 
             return;
         }
@@ -1000,17 +915,84 @@ void TwrReceiver::processWorker(
         // Consume both accepted and stale messages.
         if (!connection->receiver.consumeMessage())
         {
-            closeWorker(
-                index,
-                true
-            );
+            closeWorker(index, true);
 
             return;
         }
     }
 
-    // Drain any remaining buffered messages later.
     connection->needsDrain = true;
+}
+
+// Invalidates the original connection session.
+//
+// In production mode, any unfinished assignment is
+// recovered before the socket is closed.
+void TwrReceiver::invalidateConnection(
+    ConnectionContext& connection
+) noexcept
+{
+    if (workerRegistry_ == nullptr ||
+        connection.sessionId == 0)
+    {
+        return;
+    }
+
+    // Preserve standalone registry diagnostic behavior.
+    if (requestRegistry_ == nullptr)
+    {
+        WorkerEntry previousState;
+
+        workerRegistry_->markDead(
+            connection.workerId,
+            connection.sessionId,
+            previousState
+        );
+
+        return;
+    }
+
+    // Recover the exact disconnected worker session.
+    WorkerFailureResult recovery;
+
+    const int recoveryError =
+        workerRegistry_->recoverDisconnectedWorker(
+            *requestRegistry_,
+            connection.workerId,
+            connection.sessionId,
+            recovery
+        );
+
+    if (recovery.requestRequeued)
+    {
+        ++workingStatistics_.recoveredRequests;
+    }
+
+    if (recoveryError != 0)
+    {
+        // Preserve the first fatal error.
+        if (workingStatistics_.lastError == 0)
+        {
+            workingStatistics_.lastError =
+                recoveryError;
+        }
+
+        // Ensure best-effort session invalidation during
+        // fatal cleanup before closing the owned socket.
+        if (!recovery.invalidated)
+        {
+            WorkerEntry previousState;
+
+            workerRegistry_->markDead(
+                connection.workerId,
+                connection.sessionId,
+                previousState
+            );
+        }
+    }
+
+    // If TM or TD already invalidated this session,
+    // the recovery operation is a harmless no-op.
 }
 
 // Releases an active worker connection.
@@ -1019,8 +1001,7 @@ void TwrReceiver::closeWorker(
     bool rejected
 ) noexcept
 {
-    WorkerSlot& worker =
-        workers_[index];
+    WorkerSlot& worker = workers_[index];
 
     ConnectionContext* connection =
         worker.connection;
@@ -1030,39 +1011,24 @@ void TwrReceiver::closeWorker(
         return;
     }
 
-    // Invalidate the session before closing its socket.
-    // markDead waits for an active session lease.
-    if (workerRegistry_ != nullptr &&
-        connection->sessionId != 0)
-    {
-        WorkerEntry previousState;
+    // STEP 1: Invalidate the session and recover its request.
+    invalidateConnection(*connection);
 
-        workerRegistry_->markDead(
-            connection->workerId,
-            connection->sessionId,
-            previousState
-        );
-
-        // Recovery of unfinished assignments
-        // will be implemented in phase 11.
-    }
-
-    const int result =
-        connection->close();
+    // STEP 2: Close only the socket owned by TWR.
+    const int result = connection->close();
 
     if (result != 0 &&
         workingStatistics_.lastError == 0)
     {
-        workingStatistics_.lastError =
-            result;
+        workingStatistics_.lastError = result;
     }
 
     delete connection;
 
+    // STEP 3: Clear the local connection slot.
     worker.connection = nullptr;
 
-    worker.information =
-        TwrWorkerInfo{};
+    worker.information = TwrWorkerInfo{};
 
     --workingStatistics_.activeWorkers;
 
@@ -1086,38 +1052,23 @@ void TwrReceiver::rejectConnection(
 
     ++workingStatistics_.rejectedWorkers;
 
-    if (workerRegistry_ != nullptr &&
-        connection->sessionId != 0)
-    {
-        WorkerEntry previousState;
+    invalidateConnection(*connection);
 
-        workerRegistry_->markDead(
-            connection->workerId,
-            connection->sessionId,
-            previousState
-        );
-    }
-
-    const int result =
-        connection->close();
+    const int result = connection->close();
 
     if (result != 0 &&
         workingStatistics_.lastError == 0)
     {
-        workingStatistics_.lastError =
-            result;
+        workingStatistics_.lastError = result;
     }
 
     delete connection;
 }
 
 // Finds an unused worker connection slot.
-std::size_t TwrReceiver::findFreeSlot()
-const noexcept
+std::size_t TwrReceiver::findFreeSlot() const noexcept
 {
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         if (workers_[i].connection == nullptr)
         {
@@ -1133,9 +1084,7 @@ bool TwrReceiver::workerExists(
     uint64_t workerId
 ) const noexcept
 {
-    for (std::size_t i = 0;
-        i < MAX_WORKERS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_WORKERS; ++i)
     {
         if (workers_[i].connection != nullptr &&
 

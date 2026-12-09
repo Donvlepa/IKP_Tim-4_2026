@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <winsock2.h>
@@ -10,6 +9,8 @@
 #include "WorkerEntry.h"
 #include "HashMap.h"
 #include "Queue.h"
+
+class RequestRegistry;
 
 // Identifies a specific worker session in the free worker queue.
 struct FreeWorkerToken
@@ -25,6 +26,26 @@ struct WorkerReservation
     uint64_t sessionId = 0;
     uint64_t requestId = 0;
     uint64_t reservationId = 0;
+};
+
+// Identifies a potentially expired worker session.
+struct WorkerHeartbeatTimeout
+{
+    uint64_t workerId = 0;
+    uint64_t sessionId = 0;
+    uint64_t lastHeartbeatMs = 0;
+};
+
+// Contains the outcome of a worker failure recovery operation.
+struct WorkerFailureResult
+{
+    bool invalidated = false;
+
+    bool requestRequeued = false;
+
+    WorkerEntry previousState;
+
+    uint64_t attemptId = 0;
 };
 
 namespace WorkerRegistryDetail
@@ -85,9 +106,7 @@ namespace WorkerRegistryDetail
 
                 lock_ = nullptr;
 
-                ReleaseSRWLockExclusive(
-                    acquiredLock
-                );
+                ReleaseSRWLockExclusive(acquiredLock);
             }
         }
 
@@ -105,7 +124,6 @@ class WorkerRegistry;
 
 // Protects a borrowed worker socket against session invalidation.
 // The lease must be acquired and released on the same thread.
-// The worker registry must outlive the lease.
 class WorkerSendLease
 {
 public:
@@ -132,20 +150,17 @@ public:
         WorkerSendLease&&
         ) = delete;
 
-    // Checks whether the lease currently protects a socket.
     bool isActive() const noexcept
     {
         return guard_.isLocked() &&
             socket_ != INVALID_SOCKET;
     }
 
-    // Returns a borrowed socket valid only during the lease.
     SOCKET getSocket() const noexcept
     {
         return socket_;
     }
 
-    // Releases socket access and the session lock.
     void release() noexcept
     {
         socket_ = INVALID_SOCKET;
@@ -178,19 +193,15 @@ public:
 
     WorkerRegistry(const WorkerRegistry&) = delete;
 
-    WorkerRegistry& operator=(
-        const WorkerRegistry&) = delete;
+    WorkerRegistry& operator=(const WorkerRegistry&) = delete;
 
     WorkerRegistry(WorkerRegistry&&) = delete;
 
-    WorkerRegistry& operator=(
-        WorkerRegistry&&) = delete;
+    WorkerRegistry& operator=(WorkerRegistry&&) = delete;
 
-    // Checks registry initialization and internal health.
     bool isValid() noexcept;
 
-    // Registers a new worker session and adds a free worker token.
-    // Returns zero on success or an error code.
+    // Registers a new worker session.
     int registerWorker(
         uint64_t workerId,
         SOCKET workerSocket,
@@ -198,42 +209,83 @@ public:
         uint64_t& sessionId
     );
 
-    // Returns a synchronized worker record copy.
     bool getWorker(
         uint64_t workerId,
         WorkerEntry& information
     ) noexcept;
 
-    // Updates heartbeat time only for the active session.
+    // Updates heartbeat time for the matching active session.
     bool updateHeartbeat(
         uint64_t workerId,
         uint64_t sessionId,
         uint64_t heartbeatTimeMs
     ) noexcept;
 
-    // Marks the matching active session as DEAD.
-    // Waits for any active send lease to be released.
-    // Returns its previous state for future recovery processing.
+    // Collects potentially expired FREE and BUSY sessions.
+    // Does not modify worker state.
+    // Returns the required capacity on WSAENOBUFS.
+    int collectExpiredWorkers(
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerHeartbeatTimeout* candidates,
+        std::size_t capacity,
+        std::size_t& count
+    ) noexcept;
+
+    // Expires a candidate without request recovery.
+    // Retained for standalone registry operations.
+    int expireWorker(
+        const WorkerHeartbeatTimeout& candidate,
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerEntry& previousState,
+        bool& expired
+    ) noexcept;
+
+    // Invalidates a matching session without request recovery.
     bool markDead(
         uint64_t workerId,
         uint64_t sessionId,
         WorkerEntry& previousState
     ) noexcept;
 
-    // Returns the first physical queue item without removing it.
-    // The returned token may represent a stale worker session.
+    // Invalidates a disconnected worker and recovers its request.
+    int recoverDisconnectedWorker(
+        RequestRegistry& requests,
+        uint64_t workerId,
+        uint64_t sessionId,
+        WorkerFailureResult& result
+    ) noexcept;
+
+    // Revalidates a heartbeat timeout and recovers its request.
+    int recoverExpiredWorker(
+        RequestRegistry& requests,
+        const WorkerHeartbeatTimeout& candidate,
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerFailureResult& result
+    ) noexcept;
+
+    // Returns the first physical queue item.
     bool peekFreeWorker(
         FreeWorkerToken& token
     ) noexcept;
 
-    // Checks whether a token identifies a currently free worker.
     bool isFreeWorker(
         const FreeWorkerToken& token
     ) noexcept;
 
-    // Reserves a free worker for the specified request.
-    // Discards stale queue tokens.
-    // Leaves the output unchanged on failure.
+    // Removes stale free worker tokens without changing
+    // the order of valid tokens.
+    //
+    // Each removal consumes one available semaphore signal.
+    // Tokens without an available signal remain queued.
+    // Does not change worker records or active worker counters.
+    int purgeStaleFreeWorkers(
+        std::size_t& removed
+    ) noexcept;
+
+    // Reserves a free worker and discards stale queue tokens.
     int reserveFreeWorker(
         uint64_t requestId,
         WorkerReservation& reservation,
@@ -241,31 +293,24 @@ public:
     ) noexcept;
 
     // Releases a matching worker reservation.
-    // Appends the worker to the end of the free queue.
-    // Waits for any active send lease to be released.
     int releaseReservation(
         const WorkerReservation& reservation
     ) noexcept;
 
-    // Acquires protected socket access for a matching reservation.
-    // The output lease must be inactive.
-    // No registry lock is held when this operation returns.
+    // Acquires protected socket access for a reservation.
     int acquireSendLease(
         const WorkerReservation& reservation,
         WorkerSendLease& lease
     ) noexcept;
 
-    // Returns the total number of records, including DEAD workers.
     std::size_t size() noexcept;
 
     std::size_t getActiveWorkerCount() noexcept;
 
     std::size_t getFreeWorkerCount() noexcept;
 
-    // Returns the physical queue size, including stale tokens.
     std::size_t getFreeQueueSize() noexcept;
 
-    // Returns a borrowed semaphore handle.
     HANDLE getFreeWorkersSemaphore() const noexcept;
 
     int getFatalError() noexcept;
@@ -295,14 +340,29 @@ private:
 
     int fatalError_;
 
-    // Generates unique worker reservation identifiers.
     uint64_t nextReservationId_ = 1;
 
-    // Returns the session lock associated with a worker ID.
     SRWLOCK& selectSessionLock(
         uint64_t workerId
     ) noexcept;
 
-    // Restores a semaphore signal while holding the registry lock.
     int restoreFreeWorkerSignalLocked() noexcept;
+
+    // Shared recovery operation for both failure causes.
+    int recoverWorkerFailure(
+        RequestRegistry& requests,
+        uint64_t workerId,
+        uint64_t sessionId,
+        const WorkerHeartbeatTimeout* candidate,
+        uint64_t nowMs,
+        uint32_t timeoutMs,
+        WorkerFailureResult& result
+    ) noexcept;
+
+    // Recovers an unfinished assignment while the worker
+    // session and worker registry locks are held.
+    int recoverAssignmentLocked(
+        RequestRegistry& requests,
+        WorkerFailureResult& result
+    ) noexcept;
 };

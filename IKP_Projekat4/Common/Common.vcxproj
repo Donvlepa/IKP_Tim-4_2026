@@ -168,7 +168,10 @@
     <ClInclude Include="UserResponseReceiver.h" />
     <ClInclude Include="WinsockContext.h" />
     <ClInclude Include="WorkerEntry.h" />
+    <ClInclude Include="WorkerHeartbeatThread.h" />
+    <ClInclude Include="WorkerMonitorThread.h" />
     <ClInclude Include="WorkerProcessingThread.h" />
+    <ClInclude Include="WorkerRecoveryHandler.h" />
     <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>
@@ -207,9 +210,14 @@
     <ClCompile Include="TwrResultHandling.cpp" />
     <ClCompile Include="UserResponseReceiver.cpp" />
     <ClCompile Include="WinsockContext.cpp" />
+    <ClCompile Include="WorkerHeartbeatThread.cpp" />
+    <ClCompile Include="WorkerMonitorThread.cpp" />
     <ClCompile Include="WorkerProcessingThread.cpp" />
     <ClCompile Include="WorkerRegistry.cpp" />
+    <ClCompile Include="WorkerRegistryCleanup.cpp" />
     <ClCompile Include="WorkerRegistryDispatch.cpp" />
+    <ClCompile Include="WorkerRegistryHeartbeat.cpp" />
+    <ClCompile Include="WorkerRegistryRecovery.cpp" />
     <ClCompile Include="WorkerRegistrySession.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

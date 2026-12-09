@@ -137,3 +137,24 @@ void runUserResponseReceiverTests();
 
 // Runs complete request processing integration tests.
 void runRequestProcessingIntegrationTests();
+
+// Runs worker heartbeat thread tests.
+void runWorkerHeartbeatThreadTests();
+
+// Runs worker thread integration tests.
+void runWorkerThreadIntegrationTests();
+
+// Runs worker heartbeat timeout registry tests.
+void runWorkerRegistryHeartbeatTests();
+
+// Runs worker monitor thread tests.
+void runWorkerMonitorThreadTests();
+
+// Runs worker failure recovery tests.
+void runWorkerRegistryRecoveryTests();
+
+// Runs real TCP worker failure recovery tests.
+void runWorkerRecoveryIntegrationTests();
+
+// Runs worker reconnect and stale token cleanup tests.
+void runWorkerReconnectTests();
