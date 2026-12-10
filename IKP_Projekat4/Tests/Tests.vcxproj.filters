@@ -201,9 +201,15 @@
     <ClCompile Include="ShutdownRecoveryIntegrationTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="StressInfrastructureTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="TestSuites.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="StressWorkload.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
