@@ -73,3 +73,4 @@ void runRequestCancellationTests();
 void runResponseCancellationTests();
 void runShutdownCoordinatorTests();
 void runShutdownResourceTests();
+void runShutdownRecoveryIntegrationTests();

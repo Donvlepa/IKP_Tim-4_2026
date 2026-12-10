@@ -187,6 +187,9 @@ int main()
     std::cout << "\n[SHUTDOWN RESOURCES]\n";
     runShutdownResourceTests();
 
+    std::cout << "\n[SHUTDOWN RECOVERY INTEGRATION]\n";
+    runShutdownRecoveryIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";
