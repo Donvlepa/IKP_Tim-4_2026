@@ -184,6 +184,9 @@ int main()
     std::cout << "\n[SHUTDOWN COORDINATOR]\n";
     runShutdownCoordinatorTests();
 
+    std::cout << "\n[SHUTDOWN RESOURCES]\n";
+    runShutdownResourceTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

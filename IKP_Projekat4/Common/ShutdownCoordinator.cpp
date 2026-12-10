@@ -2,6 +2,41 @@
 
 #include "ShutdownCoordinator.h"
 
+namespace
+{
+    // Verifies a semaphore after all its consumers have stopped.
+    int verifyEmptySemaphore(HANDLE semaphore) noexcept
+    {
+        if (semaphore == nullptr)
+        {
+            return WSAEINVAL;
+        }
+
+        const DWORD result = WaitForSingleObject(semaphore, 0);
+
+        if (result == WAIT_TIMEOUT)
+        {
+            return 0;
+        }
+
+        if (result == WAIT_FAILED)
+        {
+            return static_cast<int>(GetLastError());
+        }
+
+        if (result == WAIT_OBJECT_0)
+        {
+            // Preserve unexpected signals for final diagnostics.
+            if (!ReleaseSemaphore(semaphore, 1, nullptr))
+            {
+                return static_cast<int>(GetLastError());
+            }
+        }
+
+        return ERROR_INVALID_DATA;
+    }
+}
+
 // Initializes the shared shutdown coordinator.
 ShutdownCoordinator::ShutdownCoordinator(
     ShutdownState& state,
@@ -196,10 +231,8 @@ int ShutdownCoordinator::waitForProcessing(
             return snapshotError;
         }
 
-        const ShutdownSnapshot shutdownState = state_.getSnapshot();
-
         const DrainDecision decision = ShutdownDeadline::evaluate(
-            shutdownState,
+            state_.getSnapshot(),
             snapshot,
             GetTickCount64(),
             options.processingTimeoutMs
@@ -212,7 +245,6 @@ int ShutdownCoordinator::waitForProcessing(
 
         case DrainDecision::TimeoutReached:
             report.processingTimedOut = true;
-
             return state_.beginCancellation();
 
         case DrainDecision::Wait:
@@ -267,7 +299,6 @@ int ShutdownCoordinator::waitForResponses(
         if (elapsed >= options.responseTimeoutMs)
         {
             report.responseTimedOut = true;
-
             return WSAETIMEDOUT;
         }
 
@@ -294,7 +325,7 @@ int ShutdownCoordinator::shutdown(
         return report.error;
     }
 
-    // STEP 1: Atomically disable new request admission.
+    // STEP 1: Disable new request admission.
     const int drainError = state_.requestDrain();
 
     recordError(report, drainError);
@@ -308,54 +339,39 @@ int ShutdownCoordinator::shutdown(
         report.admissionClosed = admissionError == 0;
     }
 
-    // STEP 2: Keep processing and output threads active.
+    // STEP 2: Drain accepted processing work.
     if (report.error == 0)
     {
-        recordError(
-            report,
-            waitForProcessing(report, options)
-        );
+        recordError(report, waitForProcessing(report, options));
     }
 
     // STEP 3: Stop dispatching new assignments.
-    // stop() joins the thread and completes its current cycle.
     report.tdError = td_.stop();
-
     recordError(report, report.tdError);
 
     // STEP 4: Stop automatic timeout recovery.
     report.tmError = tm_.stop();
-
     recordError(report, report.tmError);
 
-    // Prevent any further connection transfers.
+    // STEP 5: Prevent transfers and close worker connections.
     handoff_.seal();
 
-    // STEP 5: Join TWR and close worker connections.
-    // Existing worker recovery may requeue BUSY requests.
     report.twrError = twr_.stop();
-
     recordError(report, report.twrError);
 
-    // STEP 6: Cancel unfinished work after all processing
-    // and recovery operations have stopped.
+    // STEP 6: Cancel unfinished work after processing stops.
     if (report.error == 0 && report.processingTimedOut)
     {
         recordError(
             report,
-            requests_.cancelUnfinishedRequests(
-                report.cancellation)
+            requests_.cancelUnfinishedRequests(report.cancellation)
         );
     }
 
-    // STEP 7: Deliver all SUCCESS and CANCELLED responses.
-    // TUR and TO must remain active until delivery finishes.
+    // STEP 7: Deliver remaining SUCCESS and CANCELLED responses.
     if (report.error == 0)
     {
-        recordError(
-            report,
-            waitForResponses(report, options)
-        );
+        recordError(report, waitForResponses(report, options));
     }
 
     // STEP 8: Enter final stopping.
@@ -366,31 +382,119 @@ int ShutdownCoordinator::shutdown(
 
     // STEP 9: Join TO before closing user connections.
     report.toError = to_.stop();
-
     recordError(report, report.toError);
 
     report.turError = tur_.stop();
-
     recordError(report, report.turError);
 
-    // STEP 10: Verify the final request and connection state.
-    recordError(
-        report,
-        requests_.getDrainSnapshot(report.finalSnapshot)
-    );
+    // STEP 10: Collect final component states.
+    const TurStatistics tur = tur_.getStatistics();
+    const TwrStatistics twr = twr_.getStatistics();
+    const DispatcherStatistics td = td_.getStatistics();
+    const ResponseThreadStatistics to = to_.getStatistics();
+    const WorkerMonitorStatistics tm = tm_.getStatistics();
 
-    if (!report.finalSnapshot.isDrained() ||
+    recordError(report, tur.lastError);
+    recordError(report, twr.lastError);
+    recordError(report, td.lastError);
+    recordError(report, to.lastError);
+    recordError(report, tm.lastError);
+
+    recordError(report, requests_.getFatalError());
+    recordError(report, workers_.getFatalError());
+
+    if (td.running ||
+        tm.running ||
+        to.running ||
+        tur.acceptingConnections ||
+        tur.listeningPort != 0 ||
+        tur.pendingConnections != 0 ||
+        tur.activeUsers != 0 ||
+        twr.activeWorkers != 0 ||
+        !handoff_.isSealed() ||
         !handoff_.isEmpty() ||
         workers_.getActiveWorkerCount() != 0 ||
-        workers_.getFreeWorkerCount() != 0 ||
-        tur_.getStatistics().activeUsers != 0 ||
-        tur_.getStatistics().pendingConnections != 0 ||
-        twr_.getStatistics().activeWorkers != 0)
+        workers_.getFreeWorkerCount() != 0)
     {
         recordError(report, ERROR_INVALID_DATA);
     }
 
-    // Mark STOPPED only after successful finalization.
+    const bool allStopsSucceeded =
+        report.tdError == 0 &&
+        report.tmError == 0 &&
+        report.twrError == 0 &&
+        report.toError == 0 &&
+        report.turError == 0;
+
+    // STEP 11: Reclaim stale free worker queue tokens.
+    //
+    // No worker queue consumer or producer may remain active.
+    // Perform cleanup even after a logical shutdown failure
+    // when all component stop operations succeeded.
+    if (allStopsSucceeded &&
+        !td.running &&
+        !tm.running &&
+        !to.running &&
+        !tur.acceptingConnections &&
+        tur.listeningPort == 0 &&
+        tur.activeUsers == 0 &&
+        tur.pendingConnections == 0 &&
+        twr.activeWorkers == 0 &&
+        handoff_.isSealed() &&
+        handoff_.isEmpty() &&
+        workers_.getFatalError() == 0 &&
+        workers_.getActiveWorkerCount() == 0 &&
+        workers_.getFreeWorkerCount() == 0)
+    {
+        const std::size_t tokensBefore = workers_.getFreeQueueSize();
+
+        std::size_t removed = 0;
+
+        const int cleanupError = workers_.purgeStaleFreeWorkers(removed);
+
+        recordError(report, cleanupError);
+
+        if (cleanupError == 0 &&
+            (removed != tokensBefore ||
+                workers_.getFreeQueueSize() != 0))
+        {
+            recordError(report, ERROR_INVALID_DATA);
+        }
+
+        recordError(
+            report,
+            verifyEmptySemaphore(workers_.getFreeWorkersSemaphore())
+        );
+    }
+
+    // STEP 12: Verify final request and response state.
+    const int snapshotError =
+        requests_.getDrainSnapshot(report.finalSnapshot);
+
+    recordError(report, snapshotError);
+
+    if (!report.finalSnapshot.isDrained() ||
+        workers_.getFreeQueueSize() != 0)
+    {
+        recordError(report, ERROR_INVALID_DATA);
+    }
+
+    // STEP 13: Verify that drained queues have no signals.
+    if (allStopsSucceeded && report.finalSnapshot.isDrained())
+    {
+        recordError(
+            report,
+            verifyEmptySemaphore(requests_.getRequestsSemaphore())
+        );
+
+        recordError(
+            report,
+            verifyEmptySemaphore(requests_.getResponsesSemaphore())
+        );
+    }
+
+    // STEP 14: Publish successful shutdown only after
+    // thread, connection, queue and semaphore verification.
     if (report.error == 0)
     {
         recordError(report, state_.markStopped());
