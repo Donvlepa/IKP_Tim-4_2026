@@ -81,10 +81,7 @@ namespace
             return counter.QuadPart;
         }
 
-        double elapsedBetween(
-            LONGLONG start,
-            LONGLONG end
-        ) const
+        double elapsedBetween(LONGLONG start, LONGLONG end) const
         {
             check(end >= start, "Invalid performance timestamps");
 
@@ -107,11 +104,7 @@ namespace
 
         while (!predicate())
         {
-            check(
-                GetTickCount64() - started < timeoutMs,
-                message
-            );
-
+            check(GetTickCount64() - started < timeoutMs, message);
             Sleep(1);
         }
     }
@@ -139,10 +132,7 @@ namespace
         uint8_t data[DATA_SIZE] = {};
         RequestPayload request;
 
-        check(
-            makeRequest(requestId, data, request),
-            "Request generation failed"
-        );
+        check(makeRequest(requestId, data, request), "Request generation failed");
 
         AssignPayload assignment;
 
@@ -175,10 +165,7 @@ namespace
             uint8_t data[DATA_SIZE] = {};
             RequestPayload request;
 
-            check(
-                makeRequest(id, data, request),
-                "Workload generation failed"
-            );
+            check(makeRequest(id, data, request), "Workload generation failed");
 
             check(
                 request.clientRequestId == id &&
@@ -319,6 +306,440 @@ namespace
             << "[PASS] Stress response validation test\n";
     }
 
+    RegisteredRequestInfo readRequest(RequestRegistry& registry, uint64_t id)
+    {
+        RegisteredRequestInfo information;
+
+        check(registry.getRequest(id, information), "Request metadata unavailable");
+
+        return information;
+    }
+
+    void testFirstAssignmentTiming()
+    {
+        RequestRegistry registry;
+
+        check(registry.isValid(), "Invalid timing test registry");
+
+        uint8_t data[DATA_SIZE] = {};
+        RequestPayload request;
+
+        check(makeRequest(1, data, request), "Timing request generation failed");
+
+        const LONGLONG beforeSubmit = PerformanceTimer::capture();
+
+        uint64_t requestId = 0;
+
+        checkResult(
+            registry.submit(static_cast<SOCKET>(1000), 1, request, requestId),
+            "Timing request submission failed"
+        );
+
+        const LONGLONG afterSubmit = PerformanceTimer::capture();
+
+        const RegisteredRequestInfo initial = readRequest(registry, requestId);
+
+        check(
+            initial.admittedAtTicks >= beforeSubmit &&
+            initial.admittedAtTicks <= afterSubmit &&
+            initial.firstAssignedAtTicks == 0 &&
+            initial.firstAssignmentOrder == 0,
+            "Incorrect initial timing metadata"
+        );
+
+        PriorityScheduler scheduler;
+        RequestReservation reservation;
+
+        checkResult(
+            registry.reserveNext(scheduler, reservation),
+            "Timing reservation failed"
+        );
+
+        checkResult(
+            registry.cancelReservation(requestId),
+            "Timing reservation cancellation failed"
+        );
+
+        const RegisteredRequestInfo unassigned = readRequest(registry, requestId);
+
+        check(
+            unassigned.admittedAtTicks == initial.admittedAtTicks &&
+            unassigned.firstAssignmentOrder == 0 &&
+            unassigned.firstAssignedAtTicks == 0,
+            "Reservation modified assignment measurements"
+        );
+
+        checkResult(
+            registry.reserveNext(scheduler, reservation),
+            "First timing reservation failed"
+        );
+
+        RequestAssignment assignment;
+
+        checkResult(
+            registry.startAssignment(requestId, 7, assignment),
+            "First timing assignment failed"
+        );
+
+        const RegisteredRequestInfo first = readRequest(registry, requestId);
+
+        check(
+            first.attemptId == 1 &&
+            first.firstAssignmentOrder == 1 &&
+            first.admittedAtTicks == initial.admittedAtTicks &&
+            first.firstAssignedAtTicks >= first.admittedAtTicks,
+            "Incorrect first assignment measurement"
+        );
+
+        checkResult(
+            registry.requeueAssignment(requestId, 7, assignment.attemptId),
+            "Timing requeue failed"
+        );
+
+        checkResult(
+            registry.reserveNext(scheduler, reservation),
+            "Retry timing reservation failed"
+        );
+
+        checkResult(
+            registry.startAssignment(requestId, 8, assignment),
+            "Retry timing assignment failed"
+        );
+
+        const RegisteredRequestInfo retry = readRequest(registry, requestId);
+
+        check(
+            retry.attemptId == 2 &&
+            retry.assignedWorkerId == 8 &&
+            retry.admittedAtTicks == first.admittedAtTicks &&
+            retry.firstAssignedAtTicks == first.firstAssignedAtTicks &&
+            retry.firstAssignmentOrder == first.firstAssignmentOrder,
+            "Retry modified original waiting measurements"
+        );
+
+        check(makeRequest(2, data, request), "Second timing request generation failed");
+
+        uint64_t secondId = 0;
+
+        checkResult(
+            registry.submit(static_cast<SOCKET>(1001), 2, request, secondId),
+            "Second timing request submission failed"
+        );
+
+        checkResult(
+            registry.reserveNext(scheduler, reservation),
+            "Second timing reservation failed"
+        );
+
+        checkResult(
+            registry.startAssignment(secondId, 9, assignment),
+            "Second timing assignment failed"
+        );
+
+        const RegisteredRequestInfo second = readRequest(registry, secondId);
+
+        check(
+            second.attemptId == 1 &&
+            second.firstAssignmentOrder == 2 &&
+            second.firstAssignedAtTicks >= second.admittedAtTicks,
+            "Retry consumed a first assignment sequence number"
+        );
+
+        RequestCancellationResult cancellation;
+
+        checkResult(
+            registry.cancelUnfinishedRequests(cancellation),
+            "Timing test cleanup failed"
+        );
+
+        check(
+            cancellation.cancelledInProgress == 2 &&
+            registry.getFatalError() == 0,
+            "Incorrect timing test cleanup"
+        );
+
+        std::cout
+            << "       First assignment order: 1\n"
+            << "       Retry attempt: 2\n"
+            << "       Original timing preserved: YES\n"
+            << "       Second request assignment order: 2\n"
+            << "[PASS] First assignment timing and retry preservation test\n";
+    }
+
+    // Contains measurements for one priority.
+    struct WaitingStatistics
+    {
+        std::size_t count = 0;
+        double totalMs = 0.0;
+        double maximumMs = 0.0;
+
+        void add(double waitingMs) noexcept
+        {
+            ++count;
+            totalMs += waitingMs;
+
+            if (waitingMs > maximumMs)
+            {
+                maximumMs = waitingMs;
+            }
+        }
+
+        double averageMs() const noexcept
+        {
+            return count > 0
+                ? totalMs / static_cast<double>(count)
+                : 0.0;
+        }
+    };
+
+    struct PriorityPerformance
+    {
+        WaitingStatistics high;
+        WaitingStatistics medium;
+        WaitingStatistics low;
+
+        std::size_t maxHighRun = 0;
+        std::size_t maxMediumRun = 0;
+
+        std::size_t firstMediumOrder = 0;
+        std::size_t firstLowOrder = 0;
+    };
+
+    std::size_t priorityIndex(Priority priority)
+    {
+        switch (priority)
+        {
+        case Priority::HIGH:
+            return 0;
+
+        case Priority::MEDIUM:
+            return 1;
+
+        case Priority::LOW:
+            return 2;
+
+        default:
+            check(false, "Invalid measured priority");
+            return 0;
+        }
+    }
+
+    // Reconstructs actual dispatch order after the workload.
+    PriorityPerformance measurePriorityPerformance(
+        RequestRegistry& registry,
+        std::size_t count,
+        const PerformanceTimer& timer,
+        LONGLONG dispatchStarted,
+        LONGLONG workloadFinished)
+    {
+        check(
+            count > 0 && count <= MAX_REQUESTS && count % 10 == 0,
+            "Invalid priority measurement workload"
+        );
+
+        uint64_t orderedIds[MAX_REQUESTS + 1] = {};
+
+        WaitingStatistics statistics[3];
+
+        std::size_t remaining[3] =
+        {
+            count / 10 * 5,
+            count / 10 * 3,
+            count / 10 * 2
+        };
+
+        // Collect all original waiting measurements.
+        for (uint64_t id = 1; id <= count; ++id)
+        {
+            const RegisteredRequestInfo information = readRequest(registry, id);
+
+            check(
+                information.lbRequestId == id &&
+                information.clientRequestId == id &&
+                information.priority == getPriority(id) &&
+                information.status == RequestStatus::COMPLETED &&
+                information.responseSent &&
+                information.attemptId == 1,
+                "Incorrect measured request metadata"
+            );
+
+            check(
+                information.admittedAtTicks >= timer.getStart() &&
+                information.admittedAtTicks <= dispatchStarted &&
+                information.firstAssignedAtTicks >= dispatchStarted &&
+                information.firstAssignedAtTicks >= information.admittedAtTicks &&
+                information.firstAssignedAtTicks <= workloadFinished,
+                "Incorrect request waiting timestamps"
+            );
+
+            const uint64_t order = information.firstAssignmentOrder;
+
+            check(
+                order > 0 && order <= count,
+                "Invalid assignment sequence number"
+            );
+
+            check(orderedIds[order] == 0, "Duplicate assignment sequence number");
+
+            orderedIds[order] = id;
+
+            const double waitingMs = timer.elapsedBetween(
+                information.admittedAtTicks,
+                information.firstAssignedAtTicks
+            );
+
+            statistics[priorityIndex(information.priority)].add(waitingMs);
+        }
+
+        PriorityPerformance performance;
+
+        performance.high = statistics[0];
+        performance.medium = statistics[1];
+        performance.low = statistics[2];
+
+        uint64_t lastId[3] = {};
+
+        std::size_t highRun = 0;
+        std::size_t mediumRun = 0;
+
+        // Independent reference model for the fixed initial backlog.
+        for (std::size_t order = 1; order <= count; ++order)
+        {
+            const uint64_t id = orderedIds[order];
+
+            check(id != 0, "Missing assignment sequence number");
+
+            const std::size_t actual = priorityIndex(getPriority(id));
+
+            const bool highPending = remaining[0] > 0;
+            const bool mediumPending = remaining[1] > 0;
+            const bool lowPending = remaining[2] > 0;
+
+            const bool lowerPending = mediumPending || lowPending;
+
+            std::size_t expected = 2;
+
+            if (highPending && (!lowerPending || highRun < 5))
+            {
+                expected = 0;
+            }
+            else if (mediumPending && (!lowPending || mediumRun < 5))
+            {
+                expected = 1;
+            }
+
+            if (actual != expected)
+            {
+                std::cerr
+                    << "       Assignment order: " << order << "\n"
+                    << "       Expected priority index: " << expected << "\n"
+                    << "       Actual priority index: " << actual << "\n";
+            }
+
+            check(
+                actual == expected,
+                "Hierarchical 5-to-1 scheduling violation"
+            );
+
+            check(
+                remaining[actual] > 0 && id > lastId[actual],
+                "Priority FIFO ordering violation"
+            );
+
+            lastId[actual] = id;
+
+            if (actual == 0)
+            {
+                if (lowerPending)
+                {
+                    ++highRun;
+
+                    if (highRun > performance.maxHighRun)
+                    {
+                        performance.maxHighRun = highRun;
+                    }
+                }
+            }
+            else if (actual == 1)
+            {
+                highRun = 0;
+
+                if (performance.firstMediumOrder == 0)
+                {
+                    performance.firstMediumOrder = order;
+                }
+
+                if (lowPending)
+                {
+                    ++mediumRun;
+
+                    if (mediumRun > performance.maxMediumRun)
+                    {
+                        performance.maxMediumRun = mediumRun;
+                    }
+                }
+            }
+            else
+            {
+                highRun = 0;
+                mediumRun = 0;
+
+                if (performance.firstLowOrder == 0)
+                {
+                    performance.firstLowOrder = order;
+                }
+            }
+
+            --remaining[actual];
+
+            if (remaining[1] == 0 && remaining[2] == 0)
+            {
+                highRun = 0;
+            }
+
+            if (remaining[2] == 0)
+            {
+                mediumRun = 0;
+            }
+        }
+
+        check(
+            remaining[0] == 0 &&
+            remaining[1] == 0 &&
+            remaining[2] == 0,
+            "Incomplete priority assignment sequence"
+        );
+
+        check(
+            performance.high.count == count / 10 * 5 &&
+            performance.medium.count == count / 10 * 3 &&
+            performance.low.count == count / 10 * 2,
+            "Incorrect priority measurement counts"
+        );
+
+        check(
+            performance.maxHighRun == 5 &&
+            performance.maxMediumRun == 5 &&
+            performance.firstMediumOrder == 6 &&
+            performance.firstLowOrder == 36,
+            "Incorrect hierarchical scheduling ratio"
+        );
+
+        return performance;
+    }
+
+    void printWaitingStatistics(
+        const char* name,
+        const WaitingStatistics& statistics)
+    {
+        std::cout
+            << name << " requests: " << statistics.count << "\n"
+            << name << " average waiting time: "
+            << statistics.averageMs() << " ms\n"
+            << name << " maximum waiting time: "
+            << statistics.maximumMs << " ms\n";
+    }
+
     // Owns all Load Balancer components.
     struct StressSystem
     {
@@ -425,11 +846,8 @@ namespace
             checkResult(thb_->stop(), "THB shutdown failed");
             checkResult(tp_->stop(), "TP shutdown failed");
 
-            const WorkerProcessingStatistics processing =
-                tp_->getStatistics();
-
-            const WorkerHeartbeatStatistics heartbeat =
-                thb_->getStatistics();
+            const WorkerProcessingStatistics processing = tp_->getStatistics();
+            const WorkerHeartbeatStatistics heartbeat = thb_->getStatistics();
 
             check(
                 !processing.running &&
@@ -438,10 +856,8 @@ namespace
                 heartbeat.lastError == 0 &&
                 processing.shutdownError == 0 &&
                 heartbeat.shutdownError == 0 &&
-                processing.receivedAssignments ==
-                processing.processedAssignments &&
-                processing.processedAssignments ==
-                processing.sentResults &&
+                processing.receivedAssignments == processing.processedAssignments &&
+                processing.processedAssignments == processing.sentResults &&
                 sendError_ == 0,
                 "Incorrect final worker state"
             );
@@ -456,6 +872,7 @@ namespace
 
     private:
         TcpClient client_;
+
         CRITICAL_SECTION sendLock_;
         int sendError_ = 0;
 
@@ -487,9 +904,10 @@ namespace
     {
         while (true)
         {
-            const uint64_t elapsed = GetTickCount64() - started;
-
-            check(elapsed < timeoutMs, "Stress receive timed out");
+            check(
+                GetTickCount64() - started < timeoutMs,
+                "Stress receive timed out"
+            );
 
             const ReceiveStatus status =
                 receiver.receive(client.getSocket(), socketError);
@@ -510,8 +928,6 @@ namespace
             FD_SET(client.getSocket(), &readSet);
 
             timeval timeout = {};
-
-            timeout.tv_sec = 0;
             timeout.tv_usec = 10000;
 
             const int selected = select(
@@ -559,6 +975,7 @@ namespace
         );
 
         RegisterUrPayload registration;
+
         sendChecked(user, registration);
 
         // STEP 1: Register all workers before dispatch begins.
@@ -570,7 +987,6 @@ namespace
                 [&]()
                 {
                     system.checkHealth();
-
                     return system.workers.getFreeWorkerCount() == i + 1;
                 },
                 "Stress worker registration timed out"
@@ -581,7 +997,6 @@ namespace
             [&]()
             {
                 system.checkHealth();
-
                 return system.tur.getStatistics().activeUsers == 1;
             },
             "Stress user registration timed out"
@@ -603,10 +1018,7 @@ namespace
             uint8_t data[DATA_SIZE] = {};
             RequestPayload request;
 
-            check(
-                makeRequest(id, data, request),
-                "Stress request generation failed"
-            );
+            check(makeRequest(id, data, request), "Stress request generation failed");
 
             totalRequestBytes += sendChecked(user, request);
 
@@ -624,7 +1036,6 @@ namespace
             [&]()
             {
                 system.checkHealth();
-
                 return system.tur.getStatistics().observedRequests == count;
             },
             "Stress request admission timed out",
@@ -696,13 +1107,11 @@ namespace
             ResponsePayload response;
 
             check(
-                PayloadCodec::deserializeResponse(
-                    payload, header.length, response),
+                PayloadCodec::deserializeResponse(payload, header.length, response),
                 "Stress response decoding failed"
             );
 
-            const ValidationStatus validation =
-                tracker.accept(response);
+            const ValidationStatus validation = tracker.accept(response);
 
             if (validation != ValidationStatus::Accepted)
             {
@@ -722,10 +1131,7 @@ namespace
 
             totalResponseBytes += Constants::HEADER_SIZE + header.length;
 
-            check(
-                receiver.consumeMessage(),
-                "Stress response consumption failed"
-            );
+            check(receiver.consumeMessage(), "Stress response consumption failed");
 
             if ((i + 1) % 1000 == 0)
             {
@@ -735,8 +1141,7 @@ namespace
             }
         }
 
-        const LONGLONG workloadFinished =
-            PerformanceTimer::capture();
+        const LONGLONG workloadFinished = PerformanceTimer::capture();
 
         const double preparationMs = timer.elapsedBetween(
             timer.getStart(), dispatchStarted
@@ -777,8 +1182,7 @@ namespace
             {
                 system.checkHealth();
 
-                const ResponseThreadStatistics output =
-                    system.to.getStatistics();
+                const ResponseThreadStatistics output = system.to.getStatistics();
 
                 if (output.sentResponses != count ||
                     system.workers.getFreeWorkerCount() != WORKER_COUNT)
@@ -797,19 +1201,14 @@ namespace
 
         for (std::size_t i = 0; i < WORKER_COUNT; ++i)
         {
-            const WorkerProcessingStatistics processing =
-                workers[i].stop();
+            const WorkerProcessingStatistics processing = workers[i].stop();
 
             workerResults[i] = processing.sentResults;
-
             processedResults += processing.sentResults;
             totalResultBytes += processing.totalBytesSent;
         }
 
-        check(
-            processedResults == count,
-            "Worker processing count mismatch"
-        );
+        check(processedResults == count, "Worker processing count mismatch");
 
         // STEP 6: Perform coordinated graceful shutdown.
         ShutdownReport report;
@@ -908,13 +1307,20 @@ namespace
             workers[i].disconnect();
         }
 
+        // STEP 8: Analyze recorded waiting times and dispatch order.
+        const PriorityPerformance priorityPerformance =
+            measurePriorityPerformance(
+                system.requests, count, timer,
+                dispatchStarted, workloadFinished
+            );
+
         const uint64_t totalProtocolBytes =
             totalRequestBytes +
             td.totalBytesSent +
             totalResultBytes +
             totalResponseBytes;
 
-        // STEP 8: Print verified workload results.
+        // STEP 9: Print verified workload results.
         std::cout
             << "\n================================\n"
             << "        STRESS TEST RESULTS\n"
@@ -959,15 +1365,35 @@ namespace
             << "Queue preparation duration: " << preparationMs << " ms\n"
             << "Processing and response duration: " << processingMs << " ms\n"
             << "Total workload duration: " << totalMs << " ms\n"
-            << "Processing throughput: "
-            << processingThroughput << " requests/s\n"
-            << "Overall throughput: "
-            << overallThroughput << " requests/s\n";
+            << "Processing throughput: " << processingThroughput << " requests/s\n"
+            << "Overall throughput: " << overallThroughput << " requests/s\n"
+            << "\n[PRIORITY WAITING TIMES]\n";
+
+        printWaitingStatistics("HIGH", priorityPerformance.high);
+        printWaitingStatistics("MEDIUM", priorityPerformance.medium);
+        printWaitingStatistics("LOW", priorityPerformance.low);
 
         std::cout.flags(previousFlags);
         std::cout.precision(previousPrecision);
 
         std::cout
+            << "\n[PRIORITY SCHEDULING]\n"
+            << "Verified first assignments: " << count << "\n"
+            << "Maximum HIGH run with lower queues pending: "
+            << priorityPerformance.maxHighRun << "\n"
+            << "Maximum MEDIUM count between LOW assignments: "
+            << priorityPerformance.maxMediumRun << "\n"
+            << "First MEDIUM assignment position: "
+            << priorityPerformance.firstMediumOrder << "\n"
+            << "First LOW assignment position: "
+            << priorityPerformance.firstLowOrder << "\n"
+            << "HIGH FIFO ordering: VERIFIED\n"
+            << "MEDIUM FIFO ordering: VERIFIED\n"
+            << "LOW FIFO ordering: VERIFIED\n"
+            << "Scheduling violations: 0\n"
+            << "Hierarchical priority ratio: 5:1 VERIFIED\n"
+            << "[PASS] Priority waiting time and scheduling verification test\n"
+
             << "\n[SHUTDOWN]\n"
             << "Remaining queued requests: " << final.queuedRequests << "\n"
             << "Remaining active requests: " << final.inProgressRequests << "\n"
@@ -1001,6 +1427,7 @@ void runStressInfrastructureTests()
 
     testWorkloadGeneration();
     testResponseValidation();
+    testFirstAssignmentTiming();
 
     runStressScenario(SMOKE_REQUESTS);
     runStressScenario(MAX_REQUESTS);
