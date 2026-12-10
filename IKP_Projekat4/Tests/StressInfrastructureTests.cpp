@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include <Windows.h>
 #include <iostream>
+#include <iomanip>
 #include <cstdlib>
 #include <new>
 
@@ -19,7 +20,8 @@
 namespace
 {
     constexpr DWORD TEST_TIMEOUT_MS = 5000;
-    constexpr DWORD WORKLOAD_TIMEOUT_MS = 15000;
+    constexpr DWORD ADMISSION_TIMEOUT_MS = 30000;
+    constexpr DWORD WORKLOAD_TIMEOUT_MS = 120000;
 
     using namespace StressWorkload;
 
@@ -42,15 +44,71 @@ namespace
         }
     }
 
+    // Provides high-resolution workload measurements.
+    class PerformanceTimer
+    {
+    public:
+        PerformanceTimer()
+        {
+            check(
+                QueryPerformanceFrequency(&frequency_) != FALSE &&
+                frequency_.QuadPart > 0,
+                "Performance timer initialization failed"
+            );
+
+            started_ = capture();
+        }
+
+        double elapsedMs() const
+        {
+            return elapsedBetween(started_, capture());
+        }
+
+        LONGLONG getStart() const noexcept
+        {
+            return started_;
+        }
+
+        static LONGLONG capture()
+        {
+            LARGE_INTEGER counter = {};
+
+            check(
+                QueryPerformanceCounter(&counter) != FALSE,
+                "Performance counter retrieval failed"
+            );
+
+            return counter.QuadPart;
+        }
+
+        double elapsedBetween(
+            LONGLONG start,
+            LONGLONG end
+        ) const
+        {
+            check(end >= start, "Invalid performance timestamps");
+
+            return static_cast<double>(end - start) * 1000.0 /
+                static_cast<double>(frequency_.QuadPart);
+        }
+
+    private:
+        LARGE_INTEGER frequency_ = {};
+        LONGLONG started_ = 0;
+    };
+
     template<typename Predicate>
-    void waitUntil(Predicate predicate, const char* message)
+    void waitUntil(
+        Predicate predicate,
+        const char* message,
+        DWORD timeoutMs = TEST_TIMEOUT_MS)
     {
         const uint64_t started = GetTickCount64();
 
         while (!predicate())
         {
             check(
-                GetTickCount64() - started < TEST_TIMEOUT_MS,
+                GetTickCount64() - started < timeoutMs,
                 message
             );
 
@@ -76,8 +134,7 @@ namespace
     void buildResponse(
         uint64_t requestId,
         uint8_t(&resultData)[RequestProcessor::RESULT_SIZE],
-        ResponsePayload& response
-    )
+        ResponsePayload& response)
     {
         uint8_t data[DATA_SIZE] = {};
         RequestPayload request;
@@ -248,8 +305,10 @@ namespace
         ResponseTracker oversized(MAX_REQUESTS + 1);
 
         check(
-            !empty.isValid() && !oversized.isValid() &&
-            !empty.isComplete() && !oversized.isComplete(),
+            !empty.isValid() &&
+            !oversized.isValid() &&
+            !empty.isComplete() &&
+            !oversized.isComplete(),
             "Invalid tracker capacity accepted"
         );
 
@@ -260,6 +319,7 @@ namespace
             << "[PASS] Stress response validation test\n";
     }
 
+    // Owns all Load Balancer components.
     struct StressSystem
     {
         ShutdownState state;
@@ -296,6 +356,17 @@ namespace
 
         StressSystem(const StressSystem&) = delete;
         StressSystem& operator=(const StressSystem&) = delete;
+
+        void checkHealth()
+        {
+            checkResult(tur.getStatistics().lastError, "TUR failure");
+            checkResult(twr.getStatistics().lastError, "TWR failure");
+            checkResult(td.getStatistics().lastError, "TD failure");
+            checkResult(to.getStatistics().lastError, "TO failure");
+            checkResult(tm.getStatistics().lastError, "TM failure");
+            checkResult(requests.getFatalError(), "Request registry failure");
+            checkResult(workers.getFatalError(), "Worker registry failure");
+        }
     };
 
     // Owns one TCP worker and its functional threads.
@@ -349,7 +420,7 @@ namespace
             checkResult(thb_->start(), "THB startup failed");
         }
 
-        uint64_t stop()
+        WorkerProcessingStatistics stop()
         {
             checkResult(thb_->stop(), "THB shutdown failed");
             checkResult(tp_->stop(), "TP shutdown failed");
@@ -375,7 +446,7 @@ namespace
                 "Incorrect final worker state"
             );
 
-            return processing.sentResults;
+            return processing;
         }
 
         void disconnect()
@@ -411,8 +482,8 @@ namespace
         MessageReceiver& receiver,
         uint64_t started,
         DWORD timeoutMs,
-        int& socketError
-    )
+        int& socketError,
+        StressSystem* system = nullptr)
     {
         while (true)
         {
@@ -426,6 +497,11 @@ namespace
             if (status != ReceiveStatus::WouldBlock)
             {
                 return status;
+            }
+
+            if (system != nullptr)
+            {
+                system->checkHealth();
             }
 
             fd_set readSet;
@@ -455,9 +531,23 @@ namespace
         );
     }
 
-    void testStressInfrastructure()
+    // Runs the same TCP scenario at different workload sizes.
+    void runStressScenario(std::size_t count)
     {
-        constexpr std::size_t count = SMOKE_REQUESTS;
+        check(
+            count > 0 &&
+            count <= MAX_REQUESTS &&
+            count % 10 == 0,
+            "Invalid stress workload size"
+        );
+
+        const std::size_t expectedHigh = count / 10 * 5;
+        const std::size_t expectedMedium = count / 10 * 3;
+        const std::size_t expectedLow = count / 10 * 2;
+
+        std::cout
+            << "\n       Starting stress workload: "
+            << count << " requests\n";
 
         StressSystem system;
         TcpClient user;
@@ -469,10 +559,9 @@ namespace
         );
 
         RegisterUrPayload registration;
-
         sendChecked(user, registration);
 
-        // STEP 1: Register five workers before dispatch begins.
+        // STEP 1: Register all workers before dispatch begins.
         for (std::size_t i = 0; i < WORKER_COUNT; ++i)
         {
             workers[i].start(system.tur.getPort(), i + 1);
@@ -480,9 +569,7 @@ namespace
             waitUntil(
                 [&]()
                 {
-                    checkResult(
-                        system.twr.getStatistics().lastError, "TWR failure"
-                    );
+                    system.checkHealth();
 
                     return system.workers.getFreeWorkerCount() == i + 1;
                 },
@@ -490,13 +577,29 @@ namespace
             );
         }
 
+        waitUntil(
+            [&]()
+            {
+                system.checkHealth();
+
+                return system.tur.getStatistics().activeUsers == 1;
+            },
+            "Stress user registration timed out"
+        );
+
         uint64_t totalRequestBytes = 0;
 
         const uint64_t workloadStarted = GetTickCount64();
+        PerformanceTimer timer;
 
-        // STEP 2: Populate all three priority queues.
+        // STEP 2: Populate the priority queues.
         for (uint64_t id = 1; id <= count; ++id)
         {
+            check(
+                GetTickCount64() - workloadStarted < WORKLOAD_TIMEOUT_MS,
+                "Stress request submission timed out"
+            );
+
             uint8_t data[DATA_SIZE] = {};
             RequestPayload request;
 
@@ -506,18 +609,26 @@ namespace
             );
 
             totalRequestBytes += sendChecked(user, request);
+
+            if (id % 1000 == 0)
+            {
+                system.checkHealth();
+
+                std::cout
+                    << "       Requests transmitted: "
+                    << id << "/" << count << "\n";
+            }
         }
 
         waitUntil(
             [&]()
             {
-                const TurStatistics statistics = system.tur.getStatistics();
+                system.checkHealth();
 
-                checkResult(statistics.lastError, "TUR failure");
-
-                return statistics.observedRequests == count;
+                return system.tur.getStatistics().observedRequests == count;
             },
-            "Stress request admission timed out"
+            "Stress request admission timed out",
+            ADMISSION_TIMEOUT_MS
         );
 
         const RequestDrainSnapshot initial = getSnapshot(system);
@@ -525,30 +636,47 @@ namespace
         check(
             initial.totalRequests == count &&
             initial.queuedRequests == count &&
-            initial.queuedHighRequests == 50 &&
-            initial.queuedMediumRequests == 30 &&
-            initial.queuedLowRequests == 20 &&
-            initial.inProgressRequests == 0,
+            initial.queuedHighRequests == expectedHigh &&
+            initial.queuedMediumRequests == expectedMedium &&
+            initial.queuedLowRequests == expectedLow &&
+            initial.inProgressRequests == 0 &&
+            initial.completedRequests == 0 &&
+            initial.cancelledRequests == 0 &&
+            initial.queuedResponses == 0 &&
+            initial.activeResponses == 0 &&
+            initial.reservedRequestId == 0,
             "Incorrect initial stress queues"
         );
 
-        // STEP 3: Start the dispatcher after creating the backlog.
-        checkResult(system.td.start(), "TD startup failed");
+        std::cout
+            << "       Initial QH size: " << initial.queuedHighRequests << "\n"
+            << "       Initial QM size: " << initial.queuedMediumRequests << "\n"
+            << "       Initial QL size: " << initial.queuedLowRequests << "\n";
 
         ResponseTracker tracker(count);
         MessageReceiver receiver;
 
         uint64_t totalResponseBytes = 0;
 
-        // STEP 4: Receive responses in their actual arrival order.
+        // STEP 3: Start dispatching the complete backlog.
+        const LONGLONG dispatchStarted = PerformanceTimer::capture();
+
+        checkResult(system.td.start(), "TD startup failed");
+
+        // STEP 4: Receive and validate every response.
         for (std::size_t i = 0; i < count; ++i)
         {
             int socketError = 0;
 
             const ReceiveStatus status = waitForMessage(
                 user, receiver, workloadStarted,
-                WORKLOAD_TIMEOUT_MS, socketError
+                WORKLOAD_TIMEOUT_MS, socketError, &system
             );
+
+            if (status != ReceiveStatus::MessageReady)
+            {
+                std::cerr << "       Socket error: " << socketError << "\n";
+            }
 
             check(
                 status == ReceiveStatus::MessageReady,
@@ -573,8 +701,22 @@ namespace
                 "Stress response decoding failed"
             );
 
+            const ValidationStatus validation =
+                tracker.accept(response);
+
+            if (validation != ValidationStatus::Accepted)
+            {
+                std::cerr
+                    << "       Invalid response ID: "
+                    << response.clientRequestId << "\n"
+                    << "       Duplicate responses: "
+                    << tracker.getDuplicateCount() << "\n"
+                    << "       Invalid responses: "
+                    << tracker.getInvalidCount() << "\n";
+            }
+
             check(
-                tracker.accept(response) == ValidationStatus::Accepted,
+                validation == ValidationStatus::Accepted,
                 "Duplicate or invalid stress response"
             );
 
@@ -584,39 +726,84 @@ namespace
                 receiver.consumeMessage(),
                 "Stress response consumption failed"
             );
+
+            if ((i + 1) % 1000 == 0)
+            {
+                std::cout
+                    << "       Responses received: "
+                    << i + 1 << "/" << count << "\n";
+            }
         }
 
-        const uint64_t elapsedMs = GetTickCount64() - workloadStarted;
+        const LONGLONG workloadFinished =
+            PerformanceTimer::capture();
+
+        const double preparationMs = timer.elapsedBetween(
+            timer.getStart(), dispatchStarted
+        );
+
+        const double processingMs = timer.elapsedBetween(
+            dispatchStarted, workloadFinished
+        );
+
+        const double totalMs = timer.elapsedBetween(
+            timer.getStart(), workloadFinished
+        );
+
+        check(
+            preparationMs >= 0.0 &&
+            processingMs > 0.0 &&
+            totalMs > 0.0,
+            "Invalid workload performance measurement"
+        );
+
+        const double processingThroughput =
+            static_cast<double>(count) * 1000.0 / processingMs;
+
+        const double overallThroughput =
+            static_cast<double>(count) * 1000.0 / totalMs;
 
         check(
             tracker.isComplete() &&
-            tracker.getCounts().high == 50 &&
-            tracker.getCounts().medium == 30 &&
-            tracker.getCounts().low == 20,
+            tracker.getCounts().high == expectedHigh &&
+            tracker.getCounts().medium == expectedMedium &&
+            tracker.getCounts().low == expectedLow,
             "Incomplete stress response workload"
         );
 
-        // STEP 5: Verify that all processing and delivery finished.
+        // STEP 5: Verify processing and response delivery completion.
         waitUntil(
             [&]()
             {
+                system.checkHealth();
+
                 const ResponseThreadStatistics output =
                     system.to.getStatistics();
 
-                checkResult(output.lastError, "TO failure");
+                if (output.sentResponses != count ||
+                    system.workers.getFreeWorkerCount() != WORKER_COUNT)
+                {
+                    return false;
+                }
 
-                return getSnapshot(system).isDrained() &&
-                    system.workers.getFreeWorkerCount() == WORKER_COUNT &&
-                    output.sentResponses == count;
+                return getSnapshot(system).isDrained();
             },
             "Stress workload did not drain"
         );
 
         uint64_t processedResults = 0;
+        uint64_t totalResultBytes = 0;
+        uint64_t workerResults[WORKER_COUNT] = {};
 
         for (std::size_t i = 0; i < WORKER_COUNT; ++i)
         {
-            processedResults += workers[i].stop();
+            const WorkerProcessingStatistics processing =
+                workers[i].stop();
+
+            workerResults[i] = processing.sentResults;
+
+            processedResults += processing.sentResults;
+            totalResultBytes += processing.totalBytesSent;
         }
 
         check(
@@ -624,7 +811,7 @@ namespace
             "Worker processing count mismatch"
         );
 
-        // STEP 6: Shut down the complete Load Balancer.
+        // STEP 6: Perform coordinated graceful shutdown.
         ShutdownReport report;
 
         checkResult(
@@ -637,6 +824,7 @@ namespace
         const TwrStatistics twr = system.twr.getStatistics();
         const ResponseThreadStatistics to = system.to.getStatistics();
         const WorkerMonitorStatistics tm = system.tm.getStatistics();
+        const TurStatistics tur = system.tur.getStatistics();
 
         check(
             report.admissionClosed &&
@@ -663,13 +851,15 @@ namespace
             tm.expiredWorkers == 0 &&
             to.sentResponses == count &&
             to.skippedResponses == 0 &&
-            to.failedResponses == 0,
+            to.failedResponses == 0 &&
+            tur.observedRequests == count,
             "Incorrect final stress system statistics"
         );
 
         check(
             totalRequestBytes == count * 22 &&
             td.totalBytesSent == count * 30 &&
+            totalResultBytes == count * 34 &&
             totalResponseBytes == count * 27 &&
             to.totalBytesSent == totalResponseBytes,
             "Stress message byte count mismatch"
@@ -677,12 +867,19 @@ namespace
 
         check(
             system.state.getSnapshot().phase == ShutdownPhase::STOPPED &&
-            !td.running && !to.running && !tm.running &&
+            !td.running &&
+            !to.running &&
+            !tm.running &&
+            !tur.acceptingConnections &&
+            tur.listeningPort == 0 &&
+            tur.pendingConnections == 0 &&
+            tur.activeUsers == 0 &&
+            twr.activeWorkers == 0 &&
+            system.handoff.isSealed() &&
             system.handoff.isEmpty() &&
             system.workers.getActiveWorkerCount() == 0 &&
-            system.workers.getFreeQueueSize() == 0 &&
-            system.tur.getStatistics().activeUsers == 0 &&
-            twr.activeWorkers == 0,
+            system.workers.getFreeWorkerCount() == 0 &&
+            system.workers.getFreeQueueSize() == 0,
             "Stress shutdown retained active resources"
         );
 
@@ -690,7 +887,7 @@ namespace
         checkEmptySemaphore(system.requests.getResponsesSemaphore());
         checkEmptySemaphore(system.workers.getFreeWorkersSemaphore());
 
-        // STEP 7: Confirm that no extra response remains on the socket.
+        // STEP 7: Confirm that no duplicate response remains.
         int socketError = 0;
 
         const ReceiveStatus finalStatus = waitForMessage(
@@ -711,27 +908,91 @@ namespace
             workers[i].disconnect();
         }
 
+        const uint64_t totalProtocolBytes =
+            totalRequestBytes +
+            td.totalBytesSent +
+            totalResultBytes +
+            totalResponseBytes;
+
+        // STEP 8: Print verified workload results.
         std::cout
-            << "       Workers: " << WORKER_COUNT << "\n"
-            << "       Submitted requests: " << count << "\n"
-            << "       HIGH responses: " << tracker.getCounts().high << "\n"
-            << "       MEDIUM responses: " << tracker.getCounts().medium << "\n"
-            << "       LOW responses: " << tracker.getCounts().low << "\n"
-            << "       Processed results: " << processedResults << "\n"
-            << "       Successful assignments: " << td.successfulAssignments << "\n"
-            << "       Missing responses: " << tracker.getMissingCount() << "\n"
-            << "       Duplicate responses: " << tracker.getDuplicateCount() << "\n"
-            << "       Invalid responses: " << tracker.getInvalidCount() << "\n"
-            << "       Total REQUEST bytes: " << totalRequestBytes << "\n"
-            << "       Total ASSIGN bytes: " << td.totalBytesSent << "\n"
-            << "       Total RESPONSE bytes: " << totalResponseBytes << "\n"
-            << "       Workload duration: " << elapsedMs << " ms\n"
-            << "       Final phase: STOPPED\n"
-            << "[PASS] Five-worker stress infrastructure TCP test\n";
+            << "\n================================\n"
+            << "        STRESS TEST RESULTS\n"
+            << "================================\n"
+            << "Workers: " << WORKER_COUNT << "\n"
+            << "Submitted requests: " << count << "\n"
+            << "HIGH responses: " << tracker.getCounts().high << "\n"
+            << "MEDIUM responses: " << tracker.getCounts().medium << "\n"
+            << "LOW responses: " << tracker.getCounts().low << "\n"
+            << "Processed results: " << processedResults << "\n"
+            << "Successful assignments: " << td.successfulAssignments << "\n"
+            << "Missing responses: " << tracker.getMissingCount() << "\n"
+            << "Duplicate responses: " << tracker.getDuplicateCount() << "\n"
+            << "Invalid responses: " << tracker.getInvalidCount() << "\n"
+            << "Cancelled requests: " << final.cancelledRequests << "\n"
+            << "Recovered requests: " << twr.recoveredRequests << "\n"
+            << "Expired workers: " << tm.expiredWorkers << "\n";
+
+        std::cout << "\n[WORKER DISTRIBUTION]\n";
+
+        for (std::size_t i = 0; i < WORKER_COUNT; ++i)
+        {
+            std::cout
+                << "Worker " << i + 1 << ": "
+                << workerResults[i] << " results\n";
+        }
+
+        std::cout
+            << "\n[PROTOCOL TRAFFIC]\n"
+            << "Total REQUEST bytes: " << totalRequestBytes << "\n"
+            << "Total ASSIGN bytes: " << td.totalBytesSent << "\n"
+            << "Total RESULT bytes: " << totalResultBytes << "\n"
+            << "Total RESPONSE bytes: " << totalResponseBytes << "\n"
+            << "Total workload protocol bytes: " << totalProtocolBytes << "\n";
+
+        const std::ios::fmtflags previousFlags = std::cout.flags();
+        const std::streamsize previousPrecision = std::cout.precision();
+
+        std::cout
+            << std::fixed << std::setprecision(3)
+            << "\n[PERFORMANCE]\n"
+            << "Queue preparation duration: " << preparationMs << " ms\n"
+            << "Processing and response duration: " << processingMs << " ms\n"
+            << "Total workload duration: " << totalMs << " ms\n"
+            << "Processing throughput: "
+            << processingThroughput << " requests/s\n"
+            << "Overall throughput: "
+            << overallThroughput << " requests/s\n";
+
+        std::cout.flags(previousFlags);
+        std::cout.precision(previousPrecision);
+
+        std::cout
+            << "\n[SHUTDOWN]\n"
+            << "Remaining queued requests: " << final.queuedRequests << "\n"
+            << "Remaining active requests: " << final.inProgressRequests << "\n"
+            << "Remaining responses: " << final.getPendingResponseCount() << "\n"
+            << "Remaining free worker tokens: "
+            << system.workers.getFreeQueueSize() << "\n"
+            << "Shutdown duration: " << report.elapsedMs << " ms\n"
+            << "Shutdown error: " << report.error << "\n"
+            << "Final phase: STOPPED\n"
+            << "================================\n";
+
+        if (count == SMOKE_REQUESTS)
+        {
+            std::cout
+                << "[PASS] Five-worker stress infrastructure TCP test\n";
+        }
+        else
+        {
+            std::cout
+                << "[PASS] 10000-request five-worker stress test\n";
+        }
     }
 }
 
-// Runs stress workload infrastructure tests.
+// Runs stress workload infrastructure and full stress tests.
 void runStressInfrastructureTests()
 {
     WinsockContext winsock;
@@ -740,7 +1001,9 @@ void runStressInfrastructureTests()
 
     testWorkloadGeneration();
     testResponseValidation();
-    testStressInfrastructure();
+
+    runStressScenario(SMOKE_REQUESTS);
+    runStressScenario(MAX_REQUESTS);
 
     checkResult(winsock.cleanup(), "Winsock cleanup failed");
 
