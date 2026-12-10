@@ -160,6 +160,7 @@
     <ClInclude Include="RequestRegistry.h" />
     <ClInclude Include="ResponseThread.h" />
     <ClInclude Include="SendUtils.h" />
+    <ClInclude Include="ShutdownState.h" />
     <ClInclude Include="SocketUtils.h" />
     <ClInclude Include="TcpClient.h" />
     <ClInclude Include="TcpListener.h" />
@@ -202,6 +203,7 @@
     <ClCompile Include="RequestRegistryResponse.cpp" />
     <ClCompile Include="ResponseThread.cpp" />
     <ClCompile Include="SendUtils.cpp" />
+    <ClCompile Include="ShutdownState.cpp" />
     <ClCompile Include="SocketUtils.cpp" />
     <ClCompile Include="TcpClient.cpp" />
     <ClCompile Include="TcpListener.cpp" />

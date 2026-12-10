@@ -164,6 +164,7 @@
     <ClCompile Include="RequestTests.cpp" />
     <ClCompile Include="ResponseThreadTests.cpp" />
     <ClCompile Include="SendUtilsTests.cpp" />
+    <ClCompile Include="ShutdownStateTests.cpp" />
     <ClCompile Include="SocketUtilsTests.cpp" />
     <ClCompile Include="TcpClientTests.cpp" />
     <ClCompile Include="TcpListenerTests.cpp" />

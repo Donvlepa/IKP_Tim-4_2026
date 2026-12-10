@@ -158,3 +158,6 @@ void runWorkerRecoveryIntegrationTests();
 
 // Runs worker reconnect and stale token cleanup tests.
 void runWorkerReconnectTests();
+
+// Runs shared shutdown state tests.
+void runShutdownStateTests();
