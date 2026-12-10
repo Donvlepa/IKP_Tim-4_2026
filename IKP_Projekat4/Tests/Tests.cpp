@@ -166,6 +166,30 @@ int main()
     std::cout << "\n[WORKER RECONNECT]\n";
     runWorkerReconnectTests();
 
+    std::cout << "\n[SHUTDOWN STATE]\n";
+    runShutdownStateTests();
+
+    std::cout << "\n[TUR SHUTDOWN]\n";
+    runTurShutdownTests();
+
+    std::cout << "\n[REQUEST REGISTRY DRAINING]\n";
+    runRequestRegistryDrainingTests();
+
+    std::cout << "\n[REQUEST CANCELLATION]\n";
+    runRequestCancellationTests();
+
+    std::cout << "\n[RESPONSE CANCELLATION]\n";
+    runResponseCancellationTests();
+
+    std::cout << "\n[SHUTDOWN COORDINATOR]\n";
+    runShutdownCoordinatorTests();
+
+    std::cout << "\n[SHUTDOWN RESOURCES]\n";
+    runShutdownResourceTests();
+
+    std::cout << "\n[SHUTDOWN RECOVERY INTEGRATION]\n";
+    runShutdownRecoveryIntegrationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

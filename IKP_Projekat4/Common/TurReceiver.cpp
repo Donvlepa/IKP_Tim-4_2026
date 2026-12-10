@@ -18,8 +18,9 @@ namespace
     constexpr uint32_t SELECT_TIMEOUT_MS = 50;
 
     constexpr int MAX_ACCEPTS_PER_POLL = 16;
-
     constexpr int MAX_MESSAGES_PER_POLL = 16;
+
+    constexpr int DISCARD_BUFFER_SIZE = 4096;
 }
 
 // Initializes TUR in diagnostic mode.
@@ -51,12 +52,29 @@ TurReceiver::TurReceiver(
     requestRegistry_ = &requestRegistry;
 }
 
+// Initializes shutdown-aware TUR.
+TurReceiver::TurReceiver(
+    ConnectionHandoff& handoff,
+    RequestRegistry& requestRegistry,
+    ShutdownState& shutdownState,
+    uint32_t registrationTimeoutMs
+) noexcept
+    : TurReceiver(
+        handoff,
+        requestRegistry,
+        registrationTimeoutMs
+    )
+{
+    shutdownState_ = &shutdownState;
+}
+
 // Stops TUR before destroying shared resources.
 TurReceiver::~TurReceiver() noexcept
 {
     stop();
 
-    if (thread_ != nullptr)
+    if (thread_ != nullptr ||
+        stopEvent_ != nullptr)
     {
         std::terminate();
     }
@@ -79,26 +97,39 @@ int TurReceiver::start(
         return WSAEINVAL;
     }
 
-    // The production receiver requires a valid registry.
+    // Serialize startup with the shutdown transition.
+    ShutdownState::AdmissionGuard admission(
+        shutdownState_
+    );
+
+    if (!admission.isAllowed())
+    {
+        if (shutdownState_ != nullptr &&
+            !shutdownState_->isValid())
+        {
+            const int error =
+                shutdownState_->getInitializationError();
+
+            return error != 0 ? error : WSAEINVAL;
+        }
+
+        return WSAESHUTDOWN;
+    }
+
     if (requestRegistry_ != nullptr &&
         !requestRegistry_->isValid())
     {
         const int error =
             requestRegistry_->getFatalError();
 
-        return error != 0
-            ? error
-            : WSAEINVAL;
+        return error != 0 ? error : WSAEINVAL;
     }
 
     workingStatistics_ = TurStatistics{};
 
     publishStatistics();
 
-    int result = listener_.start(
-        ipAddress,
-        port
-    );
+    int result = listener_.start(ipAddress, port);
 
     if (result != 0)
     {
@@ -106,10 +137,7 @@ int TurReceiver::start(
     }
 
     stopEvent_ = CreateEventW(
-        nullptr,
-        TRUE,
-        FALSE,
-        nullptr
+        nullptr, TRUE, FALSE, nullptr
     );
 
     if (stopEvent_ == nullptr)
@@ -121,6 +149,11 @@ int TurReceiver::start(
 
         return error;
     }
+
+    workingStatistics_.acceptingConnections = true;
+    workingStatistics_.listeningPort = listener_.getPort();
+
+    publishStatistics();
 
     const uintptr_t threadHandle =
         _beginthreadex(
@@ -134,22 +167,29 @@ int TurReceiver::start(
 
     if (threadHandle == 0)
     {
-        CloseHandle(stopEvent_);
+        if (CloseHandle(stopEvent_))
+        {
+            stopEvent_ = nullptr;
+        }
 
-        stopEvent_ = nullptr;
+        const int cleanupResult = listener_.stop();
 
-        listener_.stop();
+        workingStatistics_.acceptingConnections = false;
+        workingStatistics_.listeningPort = 0;
 
-        return WSAENOBUFS;
+        publishStatistics();
+
+        return cleanupResult != 0
+            ? cleanupResult
+            : WSAENOBUFS;
     }
 
-    thread_ =
-        reinterpret_cast<HANDLE>(threadHandle);
+    thread_ = reinterpret_cast<HANDLE>(threadHandle);
 
     return 0;
 }
 
-// Signals shutdown and waits for TUR completion.
+// Signals final shutdown and waits for TUR completion.
 int TurReceiver::stop() noexcept
 {
     if (thread_ != nullptr)
@@ -160,10 +200,7 @@ int TurReceiver::stop() noexcept
         }
 
         const DWORD waitResult =
-            WaitForSingleObject(
-                thread_,
-                INFINITE
-            );
+            WaitForSingleObject(thread_, INFINITE);
 
         if (waitResult != WAIT_OBJECT_0)
         {
@@ -172,43 +209,59 @@ int TurReceiver::stop() noexcept
                 : WSAEINVAL;
         }
 
-        CloseHandle(thread_);
+        if (!CloseHandle(thread_))
+        {
+            return static_cast<int>(GetLastError());
+        }
 
         thread_ = nullptr;
     }
 
     if (stopEvent_ != nullptr)
     {
-        CloseHandle(stopEvent_);
+        if (!CloseHandle(stopEvent_))
+        {
+            return static_cast<int>(GetLastError());
+        }
 
         stopEvent_ = nullptr;
     }
 
-    const int listenerResult =
-        listener_.stop();
+    // Safe after the receiver thread has terminated.
+    const int listenerResult = listener_.stop();
 
     if (listenerResult != 0)
     {
         return listenerResult;
     }
 
+    workingStatistics_.acceptingConnections = false;
+    workingStatistics_.listeningPort = 0;
+
+    publishStatistics();
+
     return getStatistics().lastError;
 }
 
-// Returns the active listening port.
+// Returns the synchronized listening port.
 uint16_t TurReceiver::getPort() const noexcept
-{
-    return listener_.getPort();
-}
-
-// Returns a synchronized statistics snapshot.
-TurStatistics TurReceiver::getStatistics()
-noexcept
 {
     EnterCriticalSection(&statisticsLock_);
 
-    const TurStatistics result =
-        publishedStatistics_;
+    const uint16_t port =
+        publishedStatistics_.listeningPort;
+
+    LeaveCriticalSection(&statisticsLock_);
+
+    return port;
+}
+
+// Returns a synchronized statistics snapshot.
+TurStatistics TurReceiver::getStatistics() noexcept
+{
+    EnterCriticalSection(&statisticsLock_);
+
+    const TurStatistics result = publishedStatistics_;
 
     LeaveCriticalSection(&statisticsLock_);
 
@@ -220,26 +273,21 @@ void TurReceiver::publishStatistics() noexcept
 {
     EnterCriticalSection(&statisticsLock_);
 
-    publishedStatistics_ =
-        workingStatistics_;
+    publishedStatistics_ = workingStatistics_;
 
     LeaveCriticalSection(&statisticsLock_);
 }
 
-// Checks whether shutdown was requested.
-bool TurReceiver::shutdownRequested()
-const noexcept
+// Checks whether final shutdown was requested.
+bool TurReceiver::shutdownRequested() const noexcept
 {
     return WaitForSingleObject(
-        stopEvent_,
-        0
+        stopEvent_, 0
     ) == WAIT_OBJECT_0;
 }
 
 // Windows thread entry point.
-unsigned __stdcall TurReceiver::threadEntry(
-    void* parameter
-)
+unsigned __stdcall TurReceiver::threadEntry(void* parameter)
 {
     TurReceiver* receiver =
         static_cast<TurReceiver*>(parameter);
@@ -250,69 +298,148 @@ unsigned __stdcall TurReceiver::threadEntry(
 // Executes the TUR event loop.
 unsigned TurReceiver::run()
 {
-    while (!shutdownRequested())
+    try
     {
-        const int result = pollOnce();
+        while (!shutdownRequested())
+        {
+            const int result = pollOnce();
 
-        if (result != 0)
+            if (result != 0 &&
+                workingStatistics_.lastError == 0)
+            {
+                workingStatistics_.lastError = result;
+            }
+
+            publishStatistics();
+
+            if (workingStatistics_.lastError != 0)
+            {
+                break;
+            }
+        }
+    }
+    catch (...)
+    {
+        if (workingStatistics_.lastError == 0)
         {
             workingStatistics_.lastError =
-                result;
-        }
-
-        publishStatistics();
-
-        if (workingStatistics_.lastError != 0)
-        {
-            break;
+                ERROR_UNHANDLED_EXCEPTION;
         }
     }
 
-    // Release connections still owned by TUR.
-    for (std::size_t i = 0;
-        i < MAX_CONNECTIONS;
-        ++i)
+    // Release the listener on its owner thread.
+    const int listenerResult = listener_.stop();
+
+    if (listenerResult != 0 &&
+        workingStatistics_.lastError == 0)
+    {
+        workingStatistics_.lastError = listenerResult;
+    }
+
+    workingStatistics_.acceptingConnections = false;
+
+    if (listenerResult == 0)
+    {
+        workingStatistics_.listeningPort = 0;
+    }
+
+    // Release user connections only during final shutdown.
+    for (std::size_t i = 0; i < MAX_CONNECTIONS; ++i)
     {
         closeConnection(i, false);
     }
 
     publishStatistics();
 
-    return workingStatistics_.lastError == 0
-        ? 0
-        : 1;
+    return workingStatistics_.lastError == 0 ? 0 : 1;
 }
 
-// Processes one select iteration.
-int TurReceiver::pollOnce()
+// Applies the draining state without closing registered users.
+int TurReceiver::applyDrain()
 {
-    fd_set readSet;
-
-    FD_ZERO(&readSet);
-
-    FD_SET(
-        listener_.getSocket(),
-        &readSet
-    );
-
-    bool hasBufferedWork = false;
-
-    for (std::size_t i = 0;
-        i < MAX_CONNECTIONS;
-        ++i)
+    if (shutdownState_ == nullptr ||
+        workingStatistics_.draining ||
+        shutdownState_->isRunning())
     {
-        ConnectionContext* connection =
-            connections_[i];
+        return 0;
+    }
+
+    // STEP 1: Close the listening socket.
+    const int result = listener_.stop();
+
+    if (result != 0)
+    {
+        return result;
+    }
+
+    workingStatistics_.acceptingConnections = false;
+    workingStatistics_.listeningPort = 0;
+
+    // STEP 2: Prevent new worker connection transfers.
+    // Already queued connections remain available to TWR.
+    handoff_.seal();
+
+    // STEP 3: Close unregistered connections.
+    for (std::size_t i = 0; i < MAX_CONNECTIONS; ++i)
+    {
+        ConnectionContext* connection = connections_[i];
 
         if (connection == nullptr)
         {
             continue;
         }
 
-        FD_SET(
-            connection->getSocket(),
-            &readSet
-        );
+        if (connection->role == ConnectionRole::Pending)
+        {
+            closeConnection(i, true);
+        }
+        else
+        {
+            // No buffered request may be admitted after draining.
+            connection->receiver.reset();
+            connection->needsDrain = false;
+        }
+    }
+
+    // STEP 4: Publish acknowledgment of the admission shutdown.
+    workingStatistics_.draining = true;
+
+    publishStatistics();
+
+    return workingStatistics_.lastError;
+}
+
+// Processes one select iteration.
+int TurReceiver::pollOnce()
+{
+    const int drainResult = applyDrain();
+
+    if (drainResult != 0)
+    {
+        return drainResult;
+    }
+
+    fd_set readSet;
+
+    FD_ZERO(&readSet);
+
+    if (listener_.isListening())
+    {
+        FD_SET(listener_.getSocket(), &readSet);
+    }
+
+    bool hasBufferedWork = false;
+
+    for (std::size_t i = 0; i < MAX_CONNECTIONS; ++i)
+    {
+        ConnectionContext* connection = connections_[i];
+
+        if (connection == nullptr)
+        {
+            continue;
+        }
+
+        FD_SET(connection->getSocket(), &readSet);
 
         if (connection->needsDrain)
         {
@@ -320,10 +447,22 @@ int TurReceiver::pollOnce()
         }
     }
 
+    // Winsock select requires at least one socket.
+    if (readSet.fd_count == 0)
+    {
+        const DWORD result =
+            WaitForSingleObject(
+                stopEvent_,
+                SELECT_TIMEOUT_MS
+            );
+
+        return result == WAIT_FAILED
+            ? static_cast<int>(GetLastError())
+            : 0;
+    }
+
     const uint32_t timeoutMs =
-        hasBufferedWork
-        ? 0
-        : SELECT_TIMEOUT_MS;
+        hasBufferedWork ? 0 : SELECT_TIMEOUT_MS;
 
     timeval timeout = {};
 
@@ -331,16 +470,10 @@ int TurReceiver::pollOnce()
         static_cast<long>(timeoutMs / 1000);
 
     timeout.tv_usec =
-        static_cast<long>(
-            (timeoutMs % 1000) * 1000
-            );
+        static_cast<long>((timeoutMs % 1000) * 1000);
 
     const int selected = select(
-        0,
-        &readSet,
-        nullptr,
-        nullptr,
-        &timeout
+        0, &readSet, nullptr, nullptr, &timeout
     );
 
     if (selected == SOCKET_ERROR)
@@ -353,29 +486,31 @@ int TurReceiver::pollOnce()
         return 0;
     }
 
+    // Apply a drain request that arrived during select.
+    const int updatedDrainResult = applyDrain();
+
+    if (updatedDrainResult != 0)
+    {
+        return updatedDrainResult;
+    }
+
     // Process existing connections.
-    for (std::size_t i = 0;
-        i < MAX_CONNECTIONS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_CONNECTIONS; ++i)
     {
         if (shutdownRequested())
         {
             return 0;
         }
 
-        ConnectionContext* connection =
-            connections_[i];
+        ConnectionContext* connection = connections_[i];
 
         if (connection == nullptr)
         {
             continue;
         }
 
-        // Reject clients that fail to register in time.
-        if (connection->role ==
-            ConnectionRole::Pending &&
-            GetTickCount64() -
-            connection->acceptedAt >=
+        if (connection->role == ConnectionRole::Pending &&
+            GetTickCount64() - connection->acceptedAt >=
             registrationTimeoutMs_)
         {
             closeConnection(i, true);
@@ -390,13 +525,17 @@ int TurReceiver::pollOnce()
 
         const bool socketReady =
             selected > 0 &&
-            FD_ISSET(
-                connection->getSocket(),
-                &readSet
-            );
+            FD_ISSET(connection->getSocket(), &readSet);
 
-        if (socketReady ||
-            connection->needsDrain)
+        if (workingStatistics_.draining)
+        {
+            // Preserve the socket for outgoing responses.
+            if (socketReady)
+            {
+                discardIncomingData(i);
+            }
+        }
+        else if (socketReady || connection->needsDrain)
         {
             processConnection(i);
         }
@@ -407,11 +546,10 @@ int TurReceiver::pollOnce()
         }
     }
 
-    // Only TUR may accept new TCP connections.
-    if (selected > 0 &&
-        FD_ISSET(
-            listener_.getSocket(),
-            &readSet))
+    // Never accept new sockets during draining.
+    if (listener_.isListening() &&
+        selected > 0 &&
+        FD_ISSET(listener_.getSocket(), &readSet))
     {
         return acceptPending();
     }
@@ -419,14 +557,69 @@ int TurReceiver::pollOnce()
     return 0;
 }
 
+// Discards incoming TCP data during draining.
+//
+// No new request is registered, but the connection
+// remains available to the response delivery thread.
+void TurReceiver::discardIncomingData(
+    std::size_t index
+) noexcept
+{
+    ConnectionContext* connection = connections_[index];
+
+    if (connection == nullptr)
+    {
+        return;
+    }
+
+    char buffer[DISCARD_BUFFER_SIZE];
+
+    const int received = recv(
+        connection->getSocket(),
+        buffer,
+        sizeof(buffer),
+        0
+    );
+
+    if (received > 0)
+    {
+        workingStatistics_.discardedBytesDuringDrain +=
+            static_cast<uint64_t>(received);
+
+        return;
+    }
+
+    if (received == 0)
+    {
+        closeConnection(index, false);
+
+        return;
+    }
+
+    const int error = WSAGetLastError();
+
+    if (error != WSAEWOULDBLOCK)
+    {
+        closeConnection(index, false);
+    }
+}
+
 // Accepts a bounded number of incoming connections.
 int TurReceiver::acceptPending()
 {
-    for (int i = 0;
-        i < MAX_ACCEPTS_PER_POLL;
-        ++i)
+    for (int i = 0; i < MAX_ACCEPTS_PER_POLL; ++i)
     {
         if (shutdownRequested())
+        {
+            return 0;
+        }
+
+        // Admission and requestDrain() cannot overlap.
+        ShutdownState::AdmissionGuard admission(
+            shutdownState_
+        );
+
+        if (!admission.isAllowed())
         {
             return 0;
         }
@@ -453,8 +646,7 @@ int TurReceiver::acceptPending()
             return result;
         }
 
-        const std::size_t slot =
-            findFreeSlot();
+        const std::size_t slot = findFreeSlot();
 
         if (slot == MAX_CONNECTIONS)
         {
@@ -473,16 +665,13 @@ int TurReceiver::acceptPending()
         }
 
         result = SocketUtils::setNonBlocking(
-            acceptedSocket,
-            true
+            acceptedSocket, true
         );
 
         if (result != 0)
         {
             const int cleanupResult =
-                SocketUtils::closeSocket(
-                    acceptedSocket
-                );
+                SocketUtils::closeSocket(acceptedSocket);
 
             return cleanupResult != 0
                 ? cleanupResult
@@ -496,9 +685,7 @@ int TurReceiver::acceptPending()
         if (connection == nullptr)
         {
             const int cleanupResult =
-                SocketUtils::closeSocket(
-                    acceptedSocket
-                );
+                SocketUtils::closeSocket(acceptedSocket);
 
             return cleanupResult != 0
                 ? cleanupResult
@@ -514,12 +701,9 @@ int TurReceiver::acceptPending()
 }
 
 // Receives and processes messages from one connection.
-void TurReceiver::processConnection(
-    std::size_t index
-)
+void TurReceiver::processConnection(std::size_t index)
 {
-    ConnectionContext*& connection =
-        connections_[index];
+    ConnectionContext*& connection = connections_[index];
 
     if (connection == nullptr)
     {
@@ -528,11 +712,20 @@ void TurReceiver::processConnection(
 
     connection->needsDrain = false;
 
-    for (int i = 0;
-        i < MAX_MESSAGES_PER_POLL;
-        ++i)
+    for (int i = 0; i < MAX_MESSAGES_PER_POLL; ++i)
     {
         if (shutdownRequested())
+        {
+            return;
+        }
+
+        // Protect one message admission against draining.
+        // No blocking select is performed under this lock.
+        ShutdownState::AdmissionGuard admission(
+            shutdownState_
+        );
+
+        if (!admission.isAllowed())
         {
             return;
         }
@@ -570,8 +763,7 @@ void TurReceiver::processConnection(
         const uint8_t* payload = nullptr;
 
         if (!connection->receiver.getMessage(
-            header,
-            payload))
+            header, payload))
         {
             closeConnection(index, true);
 
@@ -579,11 +771,9 @@ void TurReceiver::processConnection(
         }
 
         // STEP 1: Register pending connections.
-        if (connection->role ==
-            ConnectionRole::Pending)
+        if (connection->role == ConnectionRole::Pending)
         {
-            if (header.type ==
-                MessageType::REGISTER_UR)
+            if (header.type == MessageType::REGISTER_UR)
             {
                 RegisterUrPayload registration;
 
@@ -597,7 +787,6 @@ void TurReceiver::processConnection(
                     return;
                 }
 
-                // Prevent session identifier reuse after overflow.
                 if (nextUserSessionId_ == 0)
                 {
                     closeConnection(index, true);
@@ -612,22 +801,18 @@ void TurReceiver::processConnection(
                     return;
                 }
 
-                connection->role =
-                    ConnectionRole::User;
+                connection->role = ConnectionRole::User;
 
-                // Assign a unique user session identifier.
                 connection->sessionId =
                     nextUserSessionId_++;
 
                 --workingStatistics_.pendingConnections;
-
                 ++workingStatistics_.activeUsers;
 
                 continue;
             }
 
-            if (header.type ==
-                MessageType::REGISTER_WR)
+            if (header.type == MessageType::REGISTER_WR)
             {
                 RegisterWrPayload registration;
 
@@ -655,21 +840,15 @@ void TurReceiver::processConnection(
                     return;
                 }
 
-                connection->role =
-                    ConnectionRole::Worker;
-
-                connection->workerId =
-                    registration.workerId;
-
+                connection->role = ConnectionRole::Worker;
+                connection->workerId = registration.workerId;
                 connection->sessionId = 0;
-
                 connection->needsDrain = true;
 
                 // Transfer exclusive ownership to TWR.
                 if (!handoff_.tryPush(connection))
                 {
-                    connection->role =
-                        ConnectionRole::Pending;
+                    connection->role = ConnectionRole::Pending;
 
                     closeConnection(index, true);
 
@@ -677,7 +856,6 @@ void TurReceiver::processConnection(
                 }
 
                 --workingStatistics_.pendingConnections;
-
                 ++workingStatistics_.handedOffWorkers;
 
                 return;
@@ -709,18 +887,13 @@ void TurReceiver::processConnection(
             return;
         }
 
-        // STEP 3: Register the request before consuming
-        // the receive buffer.
-        const int result =
-            handleRequest(
-                *connection,
-                request
-            );
+        // STEP 3: Commit the request while admission is protected.
+        const int result = handleRequest(
+            *connection, request
+        );
 
         if (result != 0)
         {
-            // Preserve already committed requests and stop
-            // TUR if the registry has a fatal internal error.
             if (requestRegistry_ != nullptr)
             {
                 const int fatalError =
@@ -728,20 +901,16 @@ void TurReceiver::processConnection(
 
                 if (fatalError != 0)
                 {
-                    workingStatistics_.lastError =
-                        fatalError;
+                    workingStatistics_.lastError = fatalError;
                 }
             }
 
-            // Reject the connection if the request
-            // cannot be accepted.
             closeConnection(index, true);
 
             return;
         }
 
-        // STEP 4: Release the receive buffer only after
-        // the registry owns a copy of the request data.
+        // STEP 4: Consume only after the registry owns the data.
         if (!connection->receiver.consumeMessage())
         {
             closeConnection(index, true);
@@ -775,13 +944,12 @@ int TurReceiver::handleRequest(
 
     uint64_t lbRequestId = 0;
 
-    const int result =
-        requestRegistry_->submit(
-            connection.getSocket(),
-            connection.sessionId,
-            request,
-            lbRequestId
-        );
+    const int result = requestRegistry_->submit(
+        connection.getSocket(),
+        connection.sessionId,
+        request,
+        lbRequestId
+    );
 
     if (result != 0)
     {
@@ -799,8 +967,7 @@ void TurReceiver::closeConnection(
     bool rejected
 ) noexcept
 {
-    ConnectionContext* connection =
-        connections_[index];
+    ConnectionContext* connection = connections_[index];
 
     if (connection == nullptr)
     {
@@ -809,8 +976,7 @@ void TurReceiver::closeConnection(
 
     if (connection->role == ConnectionRole::User)
     {
-        // Mark all requests from this session as disconnected
-        // before releasing the underlying socket.
+        // Invalidate user sessions before closing sockets.
         if (requestRegistry_ != nullptr &&
             connection->sessionId != 0)
         {
@@ -845,12 +1011,9 @@ void TurReceiver::closeConnection(
 }
 
 // Finds an unused connection slot.
-std::size_t TurReceiver::findFreeSlot()
-const noexcept
+std::size_t TurReceiver::findFreeSlot() const noexcept
 {
-    for (std::size_t i = 0;
-        i < MAX_CONNECTIONS;
-        ++i)
+    for (std::size_t i = 0; i < MAX_CONNECTIONS; ++i)
     {
         if (connections_[i] == nullptr)
         {

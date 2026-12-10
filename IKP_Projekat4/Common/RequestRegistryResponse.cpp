@@ -11,9 +11,7 @@ namespace
     class RegistryLockGuard
     {
     public:
-        explicit RegistryLockGuard(
-            CRITICAL_SECTION& lock
-        ) noexcept
+        explicit RegistryLockGuard(CRITICAL_SECTION& lock) noexcept
             : lock_(lock)
         {
             EnterCriticalSection(&lock_);
@@ -24,17 +22,114 @@ namespace
             LeaveCriticalSection(&lock_);
         }
 
-        RegistryLockGuard(
-            const RegistryLockGuard&
-        ) = delete;
-
-        RegistryLockGuard& operator=(
-            const RegistryLockGuard&
-            ) = delete;
+        RegistryLockGuard(const RegistryLockGuard&) = delete;
+        RegistryLockGuard& operator=(const RegistryLockGuard&) = delete;
 
     private:
         CRITICAL_SECTION& lock_;
     };
+
+    // Detects abandoned response delivery operations.
+    class ActiveDeliveryGuard
+    {
+    public:
+        ActiveDeliveryGuard(
+            CRITICAL_SECTION& lock,
+            uint64_t& activeId,
+            int& fatalError
+        ) noexcept
+            : lock_(lock),
+            activeId_(activeId),
+            fatalError_(fatalError)
+        {
+        }
+
+        ~ActiveDeliveryGuard() noexcept
+        {
+            if (requestId_ == 0)
+            {
+                return;
+            }
+
+            RegistryLockGuard guard(lock_);
+
+            if (activeId_ == requestId_)
+            {
+                activeId_ = 0;
+
+                if (fatalError_ == 0)
+                {
+                    fatalError_ = ERROR_INVALID_DATA;
+                }
+            }
+        }
+
+        ActiveDeliveryGuard(const ActiveDeliveryGuard&) = delete;
+        ActiveDeliveryGuard& operator=(const ActiveDeliveryGuard&) = delete;
+
+        // Called while the registry lock is held.
+        void claim(uint64_t requestId) noexcept
+        {
+            requestId_ = requestId;
+            activeId_ = requestId;
+        }
+
+    private:
+        CRITICAL_SECTION& lock_;
+        uint64_t& activeId_;
+        int& fatalError_;
+
+        uint64_t requestId_ = 0;
+    };
+
+    // Converts a terminal request state to a protocol status.
+    bool resolveResponseStatus(
+        RequestStatus requestStatus,
+        ResponseStatus& responseStatus
+    ) noexcept
+    {
+        switch (requestStatus)
+        {
+        case RequestStatus::COMPLETED:
+            responseStatus = ResponseStatus::SUCCESS;
+            return true;
+
+        case RequestStatus::CANCELLED:
+            responseStatus = ResponseStatus::CANCELLED;
+            return true;
+
+        default:
+            return false;
+        }
+    }
+
+    // Verifies that the selected terminal state did not change.
+    bool matchesResponseStatus(
+        RequestStatus requestStatus,
+        ResponseStatus expected
+    ) noexcept
+    {
+        ResponseStatus actual = ResponseStatus::SUCCESS;
+
+        return resolveResponseStatus(requestStatus, actual) &&
+            actual == expected;
+    }
+
+    // Validates the stored response payload.
+    bool validResponseData(
+        ResponseStatus status,
+        const uint8_t* data,
+        uint32_t size
+    ) noexcept
+    {
+        if (status == ResponseStatus::CANCELLED)
+        {
+            return data == nullptr && size == 0;
+        }
+
+        return status == ResponseStatus::SUCCESS &&
+            (size == 0 || data != nullptr);
+    }
 }
 
 // Delivers one queued response using protected socket access.
@@ -45,15 +140,15 @@ ResponseDeliveryResult RequestRegistry::deliverNextResponse(
 {
     ResponseDeliveryResult delivery;
 
-    // STEP 1: Validate the sending timeout.
-    if (sendTimeoutMs == 0 ||
-        sendTimeoutMs == INFINITE)
-    {
-        delivery.status =
-            ResponseDeliveryStatus::Fatal;
+    ActiveDeliveryGuard activeDelivery(
+        lock_, activeResponseId_, fatalError_
+    );
 
-        delivery.error =
-            WSAEINVAL;
+    // STEP 1: Validate sending configuration.
+    if (sendTimeoutMs == 0 || sendTimeoutMs == INFINITE)
+    {
+        delivery.status = ResponseDeliveryStatus::Fatal;
+        delivery.error = WSAEINVAL;
 
         return delivery;
     }
@@ -61,30 +156,31 @@ ResponseDeliveryResult RequestRegistry::deliverNextResponse(
     {
         RegistryLockGuard guard(lock_);
 
-        // Validate registry health before waiting.
         if (fatalError_ != 0 ||
             !registry_.isValid() ||
             semResponses_ == nullptr)
         {
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_ != 0
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_ != 0
                 ? fatalError_
                 : WSAEINVAL;
 
             return delivery;
         }
+
+        if (activeResponseId_ != 0)
+        {
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = WSAEALREADY;
+
+            return delivery;
+        }
     }
 
-    // STEP 2: Wait for an available response.
-    // No registry or session lock is held here.
-    const DWORD waitResult =
-        WaitForSingleObject(
-            semResponses_,
-            waitTimeoutMs
-        );
+    // STEP 2: Wait without holding shared locks.
+    const DWORD waitResult = WaitForSingleObject(
+        semResponses_, waitTimeoutMs
+    );
 
     if (waitResult == WAIT_TIMEOUT)
     {
@@ -93,327 +189,271 @@ ResponseDeliveryResult RequestRegistry::deliverNextResponse(
 
     if (waitResult != WAIT_OBJECT_0)
     {
-        delivery.status =
-            ResponseDeliveryStatus::Fatal;
-
-        delivery.error =
-            waitResult == WAIT_FAILED
-            ? static_cast<int>(
-                GetLastError()
-                )
+        delivery.status = ResponseDeliveryStatus::Fatal;
+        delivery.error = waitResult == WAIT_FAILED
+            ? static_cast<int>(GetLastError())
             : ERROR_INVALID_DATA;
 
         return delivery;
     }
 
-    // STEP 3: Remove exactly one response queue item.
+    // STEP 3: Transfer one queued response to active delivery.
     {
         RegistryLockGuard guard(lock_);
 
-        if (fatalError_ != 0)
+        if (fatalError_ != 0 || activeResponseId_ != 0)
         {
-            ReleaseSemaphore(
-                semResponses_,
-                1,
-                nullptr
-            );
+            if (!ReleaseSemaphore(semResponses_, 1, nullptr))
+            {
+                if (fatalError_ == 0)
+                {
+                    fatalError_ = static_cast<int>(GetLastError());
+                }
+            }
 
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_ != 0
+                ? fatalError_
+                : WSAEALREADY;
 
             return delivery;
         }
 
-        if (!responseQueue_.dequeue(
-            delivery.lbRequestId))
+        if (!responseQueue_.dequeue(delivery.lbRequestId))
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        StoredRequest** found =
-            registry_.find(
-                delivery.lbRequestId
-            );
+        StoredRequest** found = registry_.find(delivery.lbRequestId);
 
-        if (found == nullptr ||
-            *found == nullptr)
+        if (found == nullptr || *found == nullptr)
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        const StoredRequest& stored =
-            **found;
+        const StoredRequest& stored = **found;
 
-        if (stored.entry.status !=
-            RequestStatus::COMPLETED ||
-
+        if (!resolveResponseStatus(
+            stored.entry.status,
+            delivery.responseStatus) ||
             stored.entry.responseSent ||
-
-            stored.userSessionId == 0)
+            stored.responseHandled ||
+            stored.userSessionId == 0 ||
+            !validResponseData(
+                delivery.responseStatus,
+                stored.resultData,
+                stored.resultSize))
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        delivery.clientRequestId =
-            stored.entry.clientRequestId;
+        delivery.clientRequestId = stored.entry.clientRequestId;
+        delivery.userSessionId = stored.userSessionId;
 
-        delivery.userSessionId =
-            stored.userSessionId;
+        // Publish active delivery before releasing the lock.
+        activeDelivery.claim(delivery.lbRequestId);
     }
 
-    // STEP 4: Protect the user session.
-    // Always acquire the session lock before the registry lock.
+    // STEP 4: Protect the user session against socket closure.
     UserSessionGuard sessionGuard(
-        selectUserSessionLock(
-            delivery.userSessionId
-        )
+        selectUserSessionLock(delivery.userSessionId)
     );
 
     SOCKET userSocket = INVALID_SOCKET;
 
     ResponsePayload response;
 
-    // STEP 5: Revalidate the request after acquiring
-    // the user session lock.
+    // STEP 5: Revalidate request metadata and prepare RESPONSE.
     {
         RegistryLockGuard guard(lock_);
 
         if (fatalError_ != 0)
         {
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        StoredRequest** found =
-            registry_.find(
-                delivery.lbRequestId
-            );
+        StoredRequest** found = registry_.find(delivery.lbRequestId);
 
-        if (found == nullptr ||
-            *found == nullptr)
+        if (found == nullptr || *found == nullptr)
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        const StoredRequest& stored =
-            **found;
+        StoredRequest& stored = **found;
+        RequestEntry& entry = stored.entry;
 
-        const RequestEntry& entry =
-            stored.entry;
-
-        if (entry.status !=
-            RequestStatus::COMPLETED ||
-
-            stored.userSessionId !=
-            delivery.userSessionId ||
-
-            entry.responseSent)
+        if (!matchesResponseStatus(
+            entry.status, delivery.responseStatus) ||
+            stored.userSessionId != delivery.userSessionId ||
+            entry.responseSent ||
+            stored.responseHandled ||
+            activeResponseId_ != delivery.lbRequestId ||
+            !validResponseData(
+                delivery.responseStatus,
+                stored.resultData,
+                stored.resultSize))
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        // Do not use a socket from a disconnected session.
+        // Finalize responses belonging to disconnected users.
         if (!entry.userConnected)
         {
+            stored.responseHandled = true;
+            activeResponseId_ = 0;
+
             delivery.status =
                 ResponseDeliveryStatus::SkippedDisconnected;
 
             return delivery;
         }
 
-        if (entry.userSocket == INVALID_SOCKET ||
-            (stored.resultSize > 0 &&
-                stored.resultData == nullptr))
+        if (entry.userSocket == INVALID_SOCKET)
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        userSocket =
-            entry.userSocket;
+        userSocket = entry.userSocket;
 
-        // Restore the original client-side identifier.
-        response.clientRequestId =
-            entry.clientRequestId;
+        response.clientRequestId = entry.clientRequestId;
+        response.status = delivery.responseStatus;
 
-        response.status =
-            ResponseStatus::SUCCESS;
-
-        response.resultSize =
-            stored.resultSize;
-
-        // Completed results remain immutable and owned
-        // by the registry until all threads have stopped.
-        response.result =
-            stored.resultData;
+        if (response.status == ResponseStatus::SUCCESS)
+        {
+            response.resultSize = stored.resultSize;
+            response.result = stored.resultData;
+        }
+        else
+        {
+            // CANCELLED responses never contain result data.
+            response.resultSize = 0;
+            response.result = nullptr;
+        }
     }
 
-    // STEP 6: Send RESPONSE while holding only the session lock.
-    // TUR cannot close this session until the send finishes.
-    const int sendError =
-        MessageIO::sendMessage(
-            userSocket,
-            response,
-            delivery.bytesSent,
-            sendTimeoutMs
-        );
+    // STEP 6: Send while holding only the user session lock.
+    const int sendError = MessageIO::sendMessage(
+        userSocket,
+        response,
+        delivery.bytesSent,
+        sendTimeoutMs
+    );
 
     if (sendError != 0)
     {
-        delivery.status =
-            ResponseDeliveryStatus::TransportFailed;
-
-        delivery.error =
-            sendError;
+        delivery.status = ResponseDeliveryStatus::TransportFailed;
+        delivery.error = sendError;
 
         // Never retry a partially transmitted TCP message.
-        // Invalidate the connection without closing its handle.
-        if (shutdown(
-            userSocket,
-            SD_BOTH
-        ) == SOCKET_ERROR)
+        if (shutdown(userSocket, SD_BOTH) == SOCKET_ERROR)
         {
-            delivery.shutdownError =
-                WSAGetLastError();
+            delivery.shutdownError = WSAGetLastError();
         }
 
         RegistryLockGuard guard(lock_);
 
-        // The session lock is still held.
-        markUserDisconnectedLocked(
-            delivery.userSessionId
-        );
+        markUserDisconnectedLocked(delivery.userSessionId);
 
-        // If the connection cannot be invalidated,
-        // stop further processing of this stream.
+        StoredRequest** found = registry_.find(delivery.lbRequestId);
+
+        if (found == nullptr ||
+            *found == nullptr ||
+            !matchesResponseStatus(
+                (*found)->entry.status,
+                delivery.responseStatus) ||
+            (*found)->userSessionId != delivery.userSessionId ||
+            (*found)->responseHandled ||
+            (*found)->entry.responseSent ||
+            activeResponseId_ != delivery.lbRequestId)
+        {
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
+
+            return delivery;
+        }
+
+        // Finalize unsuccessful delivery without marking it sent.
+        (*found)->responseHandled = true;
+        activeResponseId_ = 0;
+
         if (delivery.shutdownError != 0 &&
             delivery.shutdownError != WSAENOTCONN)
         {
-            fatalError_ =
-                delivery.shutdownError;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
+            fatalError_ = delivery.shutdownError;
+            delivery.status = ResponseDeliveryStatus::Fatal;
         }
 
-        // TUR remains responsible for closesocket().
+        // TUR remains responsible for closing the socket.
         return delivery;
     }
 
-    // STEP 7: Record successful transmission.
+    // STEP 7: Commit successful response delivery.
     {
         RegistryLockGuard guard(lock_);
 
-        StoredRequest** found =
-            registry_.find(
-                delivery.lbRequestId
-            );
+        StoredRequest** found = registry_.find(delivery.lbRequestId);
 
-        if (found == nullptr ||
-            *found == nullptr)
+        if (found == nullptr || *found == nullptr)
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        StoredRequest& stored =
-            **found;
+        StoredRequest& stored = **found;
 
-        if (stored.userSessionId !=
-            delivery.userSessionId ||
-
-            stored.entry.status !=
-            RequestStatus::COMPLETED ||
-
-            stored.entry.responseSent)
+        if (stored.userSessionId != delivery.userSessionId ||
+            !matchesResponseStatus(
+                stored.entry.status, delivery.responseStatus) ||
+            stored.entry.responseSent ||
+            stored.responseHandled ||
+            activeResponseId_ != delivery.lbRequestId)
         {
-            fatalError_ =
-                ERROR_INVALID_DATA;
-
-            delivery.status =
-                ResponseDeliveryStatus::Fatal;
-
-            delivery.error =
-                fatalError_;
+            fatalError_ = ERROR_INVALID_DATA;
+            delivery.status = ResponseDeliveryStatus::Fatal;
+            delivery.error = fatalError_;
 
             return delivery;
         }
 
-        // Set only after the complete message was sent.
+        // Publish terminal response state atomically.
         stored.entry.responseSent = true;
+        stored.responseHandled = true;
+
+        activeResponseId_ = 0;
     }
 
-    delivery.status =
-        ResponseDeliveryStatus::Sent;
+    delivery.status = ResponseDeliveryStatus::Sent;
 
     return delivery;
 }
