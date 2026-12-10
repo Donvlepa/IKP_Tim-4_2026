@@ -167,3 +167,6 @@ void runTurShutdownTests();
 
 // Runs request draining and response tracking tests.
 void runRequestRegistryDrainingTests();
+
+// Runs shutdown timeout and request cancellation tests.
+void runRequestCancellationTests();

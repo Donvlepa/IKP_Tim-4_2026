@@ -153,6 +153,7 @@
     <ClCompile Include="QueueTests.cpp" />
     <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />
     <ClCompile Include="RegistrationServerTests.cpp" />
+    <ClCompile Include="RequestCancellationTests.cpp" />
     <ClCompile Include="RequestEntryTests.cpp" />
     <ClCompile Include="RequestProcessingIntegrationTests.cpp" />
     <ClCompile Include="RequestProcessorTests.cpp" />

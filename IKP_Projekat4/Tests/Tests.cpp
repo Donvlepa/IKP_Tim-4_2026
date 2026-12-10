@@ -175,6 +175,9 @@ int main()
     std::cout << "\n[REQUEST REGISTRY DRAINING]\n";
     runRequestRegistryDrainingTests();
 
+    std::cout << "\n[REQUEST CANCELLATION]\n";
+    runRequestCancellationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

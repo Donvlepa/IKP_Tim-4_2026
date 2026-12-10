@@ -132,6 +132,9 @@
     <ClInclude Include="ShutdownState.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="ShutdownDeadline.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Common.cpp">
@@ -255,6 +258,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="RequestRegistryDraining.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="RequestRegistryCancellation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

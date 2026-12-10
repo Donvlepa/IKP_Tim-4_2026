@@ -137,6 +137,18 @@ struct RequestDrainSnapshot
     }
 };
 
+// Reports the number of committed cancellation operations.
+struct RequestCancellationResult
+{
+    std::size_t cancelledQueued = 0;
+    std::size_t cancelledInProgress = 0;
+
+    std::size_t getTotalCancelled() const noexcept
+    {
+        return cancelledQueued + cancelledInProgress;
+    }
+};
+
 // Owns request entries, priority queues and response queue.
 // Does not own or close user sockets.
 class RequestRegistry
@@ -151,10 +163,16 @@ public:
     ~RequestRegistry() noexcept;
 
     RequestRegistry(const RequestRegistry&) = delete;
-    RequestRegistry& operator=(const RequestRegistry&) = delete;
+
+    RequestRegistry& operator=(
+        const RequestRegistry&
+        ) = delete;
 
     RequestRegistry(RequestRegistry&&) = delete;
-    RequestRegistry& operator=(RequestRegistry&&) = delete;
+
+    RequestRegistry& operator=(
+        RequestRegistry&&
+        ) = delete;
 
     bool isValid() noexcept;
 
@@ -232,9 +250,24 @@ public:
     );
 
     // Returns a consistent snapshot of outstanding work.
-    // Returns an error if registry invariants are invalid.
     int getDrainSnapshot(
         RequestDrainSnapshot& snapshot
+    ) noexcept;
+
+    // Cancels all QUEUED and IN_PROGRESS requests.
+    //
+    // Preconditions:
+    // - Request admission has been disabled.
+    // - TD, TM and TWR have stopped and been joined.
+    // - No dispatcher semaphore signal is outstanding.
+    //
+    // Until CANCELLED response delivery is implemented,
+    // the output consumer must also be stopped.
+    //
+    // Completed requests remain unchanged.
+    // Partial progress is reported on allocation failure.
+    int cancelUnfinishedRequests(
+        RequestCancellationResult& result
     ) noexcept;
 
     std::size_t size() noexcept;
@@ -246,6 +279,7 @@ public:
     std::size_t getResponseQueueSize() noexcept;
 
     HANDLE getRequestsSemaphore() const noexcept;
+
     HANDLE getResponsesSemaphore() const noexcept;
 
     int getFatalError() noexcept;
@@ -257,7 +291,9 @@ private:
     class UserSessionGuard
     {
     public:
-        explicit UserSessionGuard(SRWLOCK& lock) noexcept
+        explicit UserSessionGuard(
+            SRWLOCK& lock
+        ) noexcept
             : lock_(lock)
         {
             AcquireSRWLockExclusive(&lock_);
@@ -269,6 +305,7 @@ private:
         }
 
         UserSessionGuard(const UserSessionGuard&) = delete;
+
         UserSessionGuard& operator=(
             const UserSessionGuard&
             ) = delete;
@@ -287,8 +324,6 @@ private:
         uint32_t resultSize = 0;
 
         // True after a terminal response delivery outcome.
-        // Unlike responseSent, also includes disconnected
-        // users and unrecoverable transport failures.
         bool responseHandled = false;
 
         StoredRequest() = default;
@@ -299,6 +334,7 @@ private:
         }
 
         StoredRequest(const StoredRequest&) = delete;
+
         StoredRequest& operator=(
             const StoredRequest&
             ) = delete;
