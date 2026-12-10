@@ -77,3 +77,4 @@ void runShutdownRecoveryIntegrationTests();
 
 // Stress and performance tests.
 void runStressInfrastructureTests();
+void runWorkerFailureStressTests();

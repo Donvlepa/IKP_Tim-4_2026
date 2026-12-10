@@ -185,6 +185,7 @@
     <ClCompile Include="UserResponseReceiverTests.cpp" />
     <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
+    <ClCompile Include="WorkerFailureStressTests.cpp" />
     <ClCompile Include="WorkerHeartbeatThreadTests.cpp" />
     <ClCompile Include="WorkerMonitorThreadTests.cpp" />
     <ClCompile Include="WorkerProcessingThreadTests.cpp" />

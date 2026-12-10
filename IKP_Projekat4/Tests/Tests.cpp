@@ -1,197 +1,91 @@
 #include <iostream>
 #include "TestSuites.h"
 
+namespace
+{
+    void runSuite(const char* name, void (*test)())
+    {
+        std::cout << "\n[" << name << "]\n";
+        test();
+    }
+}
+
 int main()
 {
     std::cout << "================================\n";
     std::cout << "       IKP PROJECT 4 TESTS       \n";
-    std::cout << "================================\n\n";
+    std::cout << "================================\n";
 
-    std::cout << "[ENUMS]\n";
-    runEnumsTests();
+    runSuite("ENUMS", runEnumsTests);
+    runSuite("CONSTANTS", runConstantsTests);
+    runSuite("REQUEST", runRequestTests);
+    runSuite("REQUEST ENTRY", runRequestEntryTests);
+    runSuite("WORKER ENTRY", runWorkerEntryTests);
+    runSuite("MESSAGE HEADER", runMessageHeaderTests);
+    runSuite("QUEUE", runQueueTests);
+    runSuite("HASH MAP", runHashMapTests);
 
-    std::cout << "\n[CONSTANTS]\n";
-    runConstantsTests();
+    runSuite("PROTOCOL", runProtocolTests);
+    runSuite("PAYLOADS", runPayloadTests);
+    runSuite("PAYLOAD CODEC", runPayloadCodecTests);
+    runSuite("MESSAGE BUFFER", runMessageBufferTests);
+    runSuite("WINSOCK CONTEXT", runWinsockContextTests);
+    runSuite("SOCKET UTILS", runSocketUtilsTests);
+    runSuite("SEND UTILS", runSendUtilsTests);
+    runSuite("MESSAGE IO", runMessageIOTests);
+    runSuite("NETWORK INTEGRATION", runNetworkIntegrationTests);
+    runSuite("TCP LISTENER", runTcpListenerTests);
+    runSuite("TCP CLIENT", runTcpClientTests);
+    runSuite("WORKER REGISTRATION", runWorkerRegistrationTests);
+    runSuite("REGISTRATION SERVER", runRegistrationServerTests);
 
-    std::cout << "\n[REQUEST]\n";
-    runRequestTests();
+    runSuite("CONNECTION HANDOFF", runConnectionHandoffTests);
+    runSuite("TUR RECEIVER", runTurReceiverTests);
+    runSuite("TWR RECEIVER", runTwrReceiverTests);
+    runSuite("REQUEST REGISTRY", runRequestRegistryTests);
+    runSuite("TUR REQUEST INTEGRATION", runTurRequestIntegrationTests);
+    runSuite("WORKER REGISTRY", runWorkerRegistryTests);
+    runSuite("TWR WORKER INTEGRATION", runTwrWorkerIntegrationTests);
+    runSuite("RECEIVER SYSTEM INTEGRATION", runReceiverSystemIntegrationTests);
 
-    std::cout << "\n[REQUEST ENTRY]\n";
-    runRequestEntryTests();
+    runSuite("PRIORITY SCHEDULER", runPrioritySchedulerTests);
+    runSuite("REQUEST REGISTRY DISPATCH", runRequestRegistryDispatchTests);
+    runSuite("REQUEST REGISTRY ASSIGNMENT", runRequestRegistryAssignmentTests);
+    runSuite("WORKER REGISTRY DISPATCH", runWorkerRegistryDispatchTests);
+    runSuite("WORKER REGISTRY SESSION", runWorkerRegistrySessionTests);
+    runSuite("ASSIGNMENT SENDER", runAssignmentSenderTests);
+    runSuite("DISPATCHER", runDispatcherTests);
+    runSuite("DISPATCHER THREAD", runDispatcherThreadTests);
+    runSuite("DISPATCHER SYSTEM INTEGRATION", runDispatcherSystemIntegrationTests);
 
-    std::cout << "\n[WORKER ENTRY]\n";
-    runWorkerEntryTests();
+    runSuite("REQUEST PROCESSOR", runRequestProcessorTests);
+    runSuite("WORKER PROCESSING THREAD", runWorkerProcessingThreadTests);
+    runSuite("REQUEST REGISTRY COMPLETION", runRequestRegistryCompletionTests);
+    runSuite("TWR RESULT INTEGRATION", runTwrResultIntegrationTests);
+    runSuite("REQUEST REGISTRY RESPONSE", runRequestRegistryResponseTests);
+    runSuite("RESPONSE THREAD", runResponseThreadTests);
+    runSuite("USER RESPONSE RECEIVER", runUserResponseReceiverTests);
+    runSuite("REQUEST PROCESSING INTEGRATION", runRequestProcessingIntegrationTests);
 
-    std::cout << "\n[MESSAGE HEADER]\n";
-    runMessageHeaderTests();
+    runSuite("WORKER HEARTBEAT THREAD", runWorkerHeartbeatThreadTests);
+    runSuite("WORKER THREAD INTEGRATION", runWorkerThreadIntegrationTests);
+    runSuite("WORKER REGISTRY HEARTBEAT", runWorkerRegistryHeartbeatTests);
+    runSuite("WORKER MONITOR THREAD", runWorkerMonitorThreadTests);
+    runSuite("WORKER REGISTRY RECOVERY", runWorkerRegistryRecoveryTests);
+    runSuite("WORKER RECOVERY INTEGRATION", runWorkerRecoveryIntegrationTests);
+    runSuite("WORKER RECONNECT", runWorkerReconnectTests);
 
-    std::cout << "\n[QUEUE]\n";
-    runQueueTests();
+    runSuite("SHUTDOWN STATE", runShutdownStateTests);
+    runSuite("TUR SHUTDOWN", runTurShutdownTests);
+    runSuite("REQUEST REGISTRY DRAINING", runRequestRegistryDrainingTests);
+    runSuite("REQUEST CANCELLATION", runRequestCancellationTests);
+    runSuite("RESPONSE CANCELLATION", runResponseCancellationTests);
+    runSuite("SHUTDOWN COORDINATOR", runShutdownCoordinatorTests);
+    runSuite("SHUTDOWN RESOURCES", runShutdownResourceTests);
+    runSuite("SHUTDOWN RECOVERY INTEGRATION", runShutdownRecoveryIntegrationTests);
 
-    std::cout << "\n[HASH MAP]\n";
-    runHashMapTests();
-
-    std::cout << "\n[PROTOCOL]\n";
-    runProtocolTests();
-
-    std::cout << "\n[PAYLOADS]\n";
-    runPayloadTests();
-
-    std::cout << "\n[PAYLOAD CODEC]\n";
-    runPayloadCodecTests();
-
-    std::cout << "\n[MESSAGE BUFFER]\n";
-    runMessageBufferTests();
-
-    std::cout << "\n[WINSOCK CONTEXT]\n";
-    runWinsockContextTests();
-
-    std::cout << "\n[SOCKET UTILS]\n";
-    runSocketUtilsTests();
-
-    std::cout << "\n[SEND UTILS]\n";
-    runSendUtilsTests();
-
-    std::cout << "\n[MESSAGE IO]\n";
-    runMessageIOTests();
-
-    std::cout << "\n[NETWORK INTEGRATION]\n";
-    runNetworkIntegrationTests();
-
-    std::cout << "\n[TCP LISTENER]\n";
-    runTcpListenerTests();
-
-    std::cout << "\n[TCP CLIENT]\n";
-    runTcpClientTests();
-
-    std::cout << "\n[WORKER REGISTRATION]\n";
-    runWorkerRegistrationTests();
-
-    std::cout << "\n[REGISTRATION SERVER]\n";
-    runRegistrationServerTests();
-
-    std::cout << "\n[CONNECTION HANDOFF]\n";
-    runConnectionHandoffTests();
-
-    std::cout << "\n[TUR RECEIVER]\n";
-    runTurReceiverTests();
-
-    std::cout << "\n[TWR RECEIVER]\n";
-    runTwrReceiverTests();
-
-    std::cout << "\n[REQUEST REGISTRY]\n";
-    runRequestRegistryTests();
-
-    std::cout << "\n[TUR REQUEST INTEGRATION]\n";
-    runTurRequestIntegrationTests();
-
-    std::cout << "\n[WORKER REGISTRY]\n";
-    runWorkerRegistryTests();
-
-    std::cout << "\n[TWR WORKER INTEGRATION]\n";
-    runTwrWorkerIntegrationTests();
-
-    std::cout << "\n[RECEIVER SYSTEM INTEGRATION]\n";
-    runReceiverSystemIntegrationTests();
-
-    std::cout << "\n[PRIORITY SCHEDULER]\n";
-    runPrioritySchedulerTests();
-
-    std::cout << "\n[REQUEST REGISTRY DISPATCH]\n";
-    runRequestRegistryDispatchTests();
-
-    std::cout << "\n[REQUEST REGISTRY ASSIGNMENT]\n";
-    runRequestRegistryAssignmentTests();
-
-    std::cout << "\n[WORKER REGISTRY DISPATCH]\n";
-    runWorkerRegistryDispatchTests();
-
-    std::cout << "\n[WORKER REGISTRY SESSION]\n";
-    runWorkerRegistrySessionTests();
-
-    std::cout << "\n[ASSIGNMENT SENDER]\n";
-    runAssignmentSenderTests();
-
-    std::cout << "\n[DISPATCHER]\n";
-    runDispatcherTests();
-
-    std::cout << "\n[DISPATCHER THREAD]\n";
-    runDispatcherThreadTests();
-
-    std::cout << "\n[DISPATCHER SYSTEM INTEGRATION]\n";
-    runDispatcherSystemIntegrationTests();
-
-    std::cout << "\n[REQUEST PROCESSOR]\n";
-    runRequestProcessorTests();
-
-    std::cout << "\n[WORKER PROCESSING THREAD]\n";
-    runWorkerProcessingThreadTests();
-
-    std::cout << "\n[REQUEST REGISTRY COMPLETION]\n";
-    runRequestRegistryCompletionTests();
-
-    std::cout << "\n[TWR RESULT INTEGRATION]\n";
-    runTwrResultIntegrationTests();
-
-    std::cout << "\n[REQUEST REGISTRY RESPONSE]\n";
-    runRequestRegistryResponseTests();
-
-    std::cout << "\n[RESPONSE THREAD]\n";
-    runResponseThreadTests();
-
-    std::cout << "\n[USER RESPONSE RECEIVER]\n";
-    runUserResponseReceiverTests();
-
-    std::cout << "\n[REQUEST PROCESSING INTEGRATION]\n";
-    runRequestProcessingIntegrationTests();
-
-    std::cout << "\n[WORKER HEARTBEAT THREAD]\n";
-    runWorkerHeartbeatThreadTests();
-
-    std::cout << "\n[WORKER THREAD INTEGRATION]\n";
-    runWorkerThreadIntegrationTests();
-
-    std::cout << "\n[WORKER REGISTRY HEARTBEAT]\n";
-    runWorkerRegistryHeartbeatTests();
-
-    std::cout << "\n[WORKER MONITOR THREAD]\n";
-    runWorkerMonitorThreadTests();
-
-    std::cout << "\n[WORKER REGISTRY RECOVERY]\n";
-    runWorkerRegistryRecoveryTests();
-
-    std::cout << "\n[WORKER RECOVERY INTEGRATION]\n";
-    runWorkerRecoveryIntegrationTests();
-
-    std::cout << "\n[WORKER RECONNECT]\n";
-    runWorkerReconnectTests();
-
-    std::cout << "\n[SHUTDOWN STATE]\n";
-    runShutdownStateTests();
-
-    std::cout << "\n[TUR SHUTDOWN]\n";
-    runTurShutdownTests();
-
-    std::cout << "\n[REQUEST REGISTRY DRAINING]\n";
-    runRequestRegistryDrainingTests();
-
-    std::cout << "\n[REQUEST CANCELLATION]\n";
-    runRequestCancellationTests();
-
-    std::cout << "\n[RESPONSE CANCELLATION]\n";
-    runResponseCancellationTests();
-
-    std::cout << "\n[SHUTDOWN COORDINATOR]\n";
-    runShutdownCoordinatorTests();
-
-    std::cout << "\n[SHUTDOWN RESOURCES]\n";
-    runShutdownResourceTests();
-
-    std::cout << "\n[SHUTDOWN RECOVERY INTEGRATION]\n";
-    runShutdownRecoveryIntegrationTests();
-
-    std::cout << "\n[STRESS INFRASTRUCTURE]\n";
-    runStressInfrastructureTests();
+    runSuite("STRESS INFRASTRUCTURE", runStressInfrastructureTests);
+    runSuite("WORKER FAILURE STRESS", runWorkerFailureStressTests);
 
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
