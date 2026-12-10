@@ -200,6 +200,7 @@
     <ClCompile Include="RequestRegistryAssignment.cpp" />
     <ClCompile Include="RequestRegistryCompletion.cpp" />
     <ClCompile Include="RequestRegistryDispatch.cpp" />
+    <ClCompile Include="RequestRegistryDraining.cpp" />
     <ClCompile Include="RequestRegistryResponse.cpp" />
     <ClCompile Include="ResponseThread.cpp" />
     <ClCompile Include="SendUtils.cpp" />

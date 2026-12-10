@@ -164,3 +164,6 @@ void runShutdownStateTests();
 
 // Runs shutdown-aware TUR tests.
 void runTurShutdownTests();
+
+// Runs request draining and response tracking tests.
+void runRequestRegistryDrainingTests();

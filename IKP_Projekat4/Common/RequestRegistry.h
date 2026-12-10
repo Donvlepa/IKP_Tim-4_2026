@@ -2,7 +2,6 @@
 
 #include <winsock2.h>
 #include <Windows.h>
-
 #include <cstdint>
 #include <cstddef>
 
@@ -17,13 +16,11 @@ struct RegisteredRequestInfo
 {
     uint64_t lbRequestId = 0;
     uint64_t clientRequestId = 0;
-
     uint64_t userSessionId = 0;
 
     SOCKET userSocket = INVALID_SOCKET;
 
     Priority priority = Priority::LOW;
-
     RequestStatus status = RequestStatus::QUEUED;
 
     uint64_t attemptId = 0;
@@ -89,6 +86,57 @@ struct ResponseDeliveryResult
     int shutdownError = 0;
 };
 
+// Contains an atomic snapshot of outstanding system work.
+struct RequestDrainSnapshot
+{
+    bool valid = false;
+
+    std::size_t totalRequests = 0;
+
+    std::size_t queuedRequests = 0;
+    std::size_t inProgressRequests = 0;
+    std::size_t completedRequests = 0;
+    std::size_t cancelledRequests = 0;
+
+    std::size_t queuedHighRequests = 0;
+    std::size_t queuedMediumRequests = 0;
+    std::size_t queuedLowRequests = 0;
+
+    std::size_t queuedResponses = 0;
+    std::size_t activeResponses = 0;
+
+    std::size_t sentResponses = 0;
+    std::size_t undeliveredResponses = 0;
+
+    uint64_t reservedRequestId = 0;
+    uint64_t activeResponseId = 0;
+
+    std::size_t getUnfinishedRequestCount() const noexcept
+    {
+        return queuedRequests + inProgressRequests;
+    }
+
+    std::size_t getPendingResponseCount() const noexcept
+    {
+        return queuedResponses + activeResponses;
+    }
+
+    // Processing may finish before response delivery.
+    bool isProcessingComplete() const noexcept
+    {
+        return valid &&
+            getUnfinishedRequestCount() == 0 &&
+            reservedRequestId == 0;
+    }
+
+    // Requires admission to be disabled before final use.
+    bool isDrained() const noexcept
+    {
+        return isProcessingComplete() &&
+            getPendingResponseCount() == 0;
+    }
+};
+
 // Owns request entries, priority queues and response queue.
 // Does not own or close user sockets.
 class RequestRegistry
@@ -103,16 +151,11 @@ public:
     ~RequestRegistry() noexcept;
 
     RequestRegistry(const RequestRegistry&) = delete;
-
-    RequestRegistry& operator=(
-        const RequestRegistry&) = delete;
+    RequestRegistry& operator=(const RequestRegistry&) = delete;
 
     RequestRegistry(RequestRegistry&&) = delete;
+    RequestRegistry& operator=(RequestRegistry&&) = delete;
 
-    RequestRegistry& operator=(
-        RequestRegistry&&) = delete;
-
-    // Checks registry initialization and internal health.
     bool isValid() noexcept;
 
     // Registers a request and appends its ID to a priority queue.
@@ -123,13 +166,11 @@ public:
         uint64_t& lbRequestId
     );
 
-    // Returns a synchronized copy of request metadata.
     bool getRequest(
         uint64_t lbRequestId,
         RegisteredRequestInfo& information
     ) noexcept;
 
-    // Copies request data into caller-owned memory.
     bool copyRequestData(
         uint64_t lbRequestId,
         uint8_t* output,
@@ -137,20 +178,16 @@ public:
         uint32_t& bytesCopied
     ) noexcept;
 
-    // Marks requests belonging to a disconnected user session.
-    // Waits for an active response send to finish.
     // TUR must call this before closing the user socket.
     std::size_t markUserDisconnected(
         uint64_t userSessionId
     ) noexcept;
 
-    // Returns the first queued request without removing it.
     bool peekNext(
         Priority priority,
         uint64_t& lbRequestId
     ) noexcept;
 
-    // Waits for a request signal and reserves a queue head.
     // Only the dispatcher may own a request reservation.
     int reserveNext(
         const PriorityScheduler& scheduler,
@@ -158,34 +195,28 @@ public:
         DWORD timeoutMs = 0
     ) noexcept;
 
-    // Cancels a reservation and restores its signal.
     int cancelReservation(
         uint64_t lbRequestId
     ) noexcept;
 
-    // Removes a reserved request and starts an assignment.
-    // On failure the request reservation remains active.
     int startAssignment(
         uint64_t lbRequestId,
         uint64_t workerId,
         RequestAssignment& assignment
     ) noexcept;
 
-    // Returns an active assignment to its original queue.
     int requeueAssignment(
         uint64_t lbRequestId,
         uint64_t workerId,
         uint64_t attemptId
     ) noexcept;
 
-    // Atomically stores a completed result and queues a response.
     // The caller must validate and protect the worker session.
     int completeAssignment(
         uint64_t workerId,
         const ResultPayload& result
     ) noexcept;
 
-    // Copies a completed result into caller-owned memory.
     bool copyResultData(
         uint64_t lbRequestId,
         uint8_t* output,
@@ -193,14 +224,18 @@ public:
         uint32_t& bytesCopied
     ) noexcept;
 
-    // Waits for and delivers one queued response.
     // Only the output thread may call this operation.
-    // No registry lock is held during network transmission.
     // A failed transmission is never retried.
     ResponseDeliveryResult deliverNextResponse(
         DWORD waitTimeoutMs = 0,
         uint32_t sendTimeoutMs = 2000
     );
+
+    // Returns a consistent snapshot of outstanding work.
+    // Returns an error if registry invariants are invalid.
+    int getDrainSnapshot(
+        RequestDrainSnapshot& snapshot
+    ) noexcept;
 
     std::size_t size() noexcept;
 
@@ -210,12 +245,9 @@ public:
 
     std::size_t getResponseQueueSize() noexcept;
 
-    // Returns borrowed semaphore handles.
     HANDLE getRequestsSemaphore() const noexcept;
-
     HANDLE getResponsesSemaphore() const noexcept;
 
-    // Returns a fatal internal synchronization error.
     int getFatalError() noexcept;
 
 private:
@@ -225,9 +257,7 @@ private:
     class UserSessionGuard
     {
     public:
-        explicit UserSessionGuard(
-            SRWLOCK& lock
-        ) noexcept
+        explicit UserSessionGuard(SRWLOCK& lock) noexcept
             : lock_(lock)
         {
             AcquireSRWLockExclusive(&lock_);
@@ -238,10 +268,7 @@ private:
             ReleaseSRWLockExclusive(&lock_);
         }
 
-        UserSessionGuard(
-            const UserSessionGuard&
-        ) = delete;
-
+        UserSessionGuard(const UserSessionGuard&) = delete;
         UserSessionGuard& operator=(
             const UserSessionGuard&
             ) = delete;
@@ -256,10 +283,13 @@ private:
 
         uint64_t userSessionId = 0;
 
-        // Owns the completed result.
         uint8_t* resultData = nullptr;
-
         uint32_t resultSize = 0;
+
+        // True after a terminal response delivery outcome.
+        // Unlike responseSent, also includes disconnected
+        // users and unrecoverable transport failures.
+        bool responseHandled = false;
 
         StoredRequest() = default;
 
@@ -268,10 +298,7 @@ private:
             delete[] resultData;
         }
 
-        StoredRequest(
-            const StoredRequest&
-        ) = delete;
-
+        StoredRequest(const StoredRequest&) = delete;
         StoredRequest& operator=(
             const StoredRequest&
             ) = delete;
@@ -283,7 +310,6 @@ private:
     Queue<uint64_t> qm_;
     Queue<uint64_t> ql_;
 
-    // Contains completed request identifiers.
     Queue<uint64_t> responseQueue_;
 
     CRITICAL_SECTION lock_;
@@ -293,7 +319,6 @@ private:
     ];
 
     HANDLE semRequests_;
-
     HANDLE semResponses_;
 
     std::size_t maxRequests_;
@@ -304,6 +329,9 @@ private:
 
     // Zero means that no request is reserved.
     uint64_t reservedRequestId_ = 0;
+
+    // Zero means that no response delivery is active.
+    uint64_t activeResponseId_ = 0;
 
     Queue<uint64_t>* selectQueue(
         Priority priority
