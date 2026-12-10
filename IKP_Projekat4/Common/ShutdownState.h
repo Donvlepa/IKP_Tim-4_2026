@@ -18,27 +18,66 @@ enum class ShutdownPhase
 struct ShutdownSnapshot
 {
     ShutdownPhase phase = ShutdownPhase::RUNNING;
-
     uint64_t drainStartedAtMs = 0;
 };
 
 // Owns the shared shutdown state and notification events.
-//
-// All threads using this object must finish before
-// the object is destroyed.
+// All users must finish before this object is destroyed.
 class ShutdownState
 {
 public:
+    // Serializes admission operations with requestDrain().
+    // Must be acquired and released on the same thread.
+    // Do not change the shutdown phase while owning this guard.
+    class AdmissionGuard
+    {
+    public:
+        explicit AdmissionGuard(ShutdownState* state) noexcept
+            : state_(state)
+        {
+            // A null state preserves standalone receiver mode.
+            if (state_ != nullptr)
+            {
+                EnterCriticalSection(&state_->lock_);
+
+                allowed_ =
+                    state_->isValid() &&
+                    state_->state_.phase == ShutdownPhase::RUNNING;
+            }
+        }
+
+        ~AdmissionGuard() noexcept
+        {
+            if (state_ != nullptr)
+            {
+                LeaveCriticalSection(&state_->lock_);
+            }
+        }
+
+        AdmissionGuard(const AdmissionGuard&) = delete;
+        AdmissionGuard& operator=(const AdmissionGuard&) = delete;
+
+        AdmissionGuard(AdmissionGuard&&) = delete;
+        AdmissionGuard& operator=(AdmissionGuard&&) = delete;
+
+        bool isAllowed() const noexcept
+        {
+            return allowed_;
+        }
+
+    private:
+        ShutdownState* state_;
+        bool allowed_ = true;
+    };
+
     ShutdownState() noexcept;
 
     ~ShutdownState() noexcept;
 
     ShutdownState(const ShutdownState&) = delete;
-
     ShutdownState& operator=(const ShutdownState&) = delete;
 
     ShutdownState(ShutdownState&&) = delete;
-
     ShutdownState& operator=(ShutdownState&&) = delete;
 
     // Returns whether both notification events were created.
@@ -77,7 +116,6 @@ private:
     ShutdownSnapshot state_;
 
     HANDLE drainEvent_ = nullptr;
-
     HANDLE stoppingEvent_ = nullptr;
 
     int initializationError_ = 0;

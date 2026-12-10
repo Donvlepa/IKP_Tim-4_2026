@@ -161,3 +161,6 @@ void runWorkerReconnectTests();
 
 // Runs shared shutdown state tests.
 void runShutdownStateTests();
+
+// Runs shutdown-aware TUR tests.
+void runTurShutdownTests();

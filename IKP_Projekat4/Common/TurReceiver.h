@@ -10,6 +10,7 @@
 #include "ConnectionContext.h"
 #include "ConnectionHandoff.h"
 #include "RequestRegistry.h"
+#include "ShutdownState.h"
 
 // Contains diagnostic statistics of the TUR thread.
 struct TurStatistics
@@ -20,6 +21,13 @@ struct TurStatistics
     uint64_t handedOffWorkers = 0;
     uint64_t observedRequests = 0;
     uint64_t rejectedConnections = 0;
+
+    bool acceptingConnections = false;
+    bool draining = false;
+
+    uint16_t listeningPort = 0;
+
+    uint64_t discardedBytesDuringDrain = 0;
 
     int lastError = 0;
 };
@@ -44,17 +52,21 @@ public:
         uint32_t registrationTimeoutMs = 5000
     ) noexcept;
 
+    // Shutdown-aware production mode.
+    TurReceiver(
+        ConnectionHandoff& handoff,
+        RequestRegistry& requestRegistry,
+        ShutdownState& shutdownState,
+        uint32_t registrationTimeoutMs = 5000
+    ) noexcept;
+
     ~TurReceiver() noexcept;
 
     TurReceiver(const TurReceiver&) = delete;
-
-    TurReceiver& operator=(
-        const TurReceiver&) = delete;
+    TurReceiver& operator=(const TurReceiver&) = delete;
 
     TurReceiver(TurReceiver&&) = delete;
-
-    TurReceiver& operator=(
-        TurReceiver&&) = delete;
+    TurReceiver& operator=(TurReceiver&&) = delete;
 
     int start(const char* ipAddress, uint16_t port);
 
@@ -67,8 +79,10 @@ public:
 private:
     ConnectionHandoff& handoff_;
 
-    // Borrowed registry; must outlive the TUR receiver.
+    // Borrowed objects must outlive TUR.
     RequestRegistry* requestRegistry_;
+
+    ShutdownState* shutdownState_ = nullptr;
 
     TcpListener listener_;
 
@@ -83,10 +97,9 @@ private:
     HANDLE thread_;
 
     TurStatistics workingStatistics_;
-
     TurStatistics publishedStatistics_;
 
-    CRITICAL_SECTION statisticsLock_;
+    mutable CRITICAL_SECTION statisticsLock_;
 
     static unsigned __stdcall threadEntry(
         void* parameter
@@ -99,6 +112,12 @@ private:
     int acceptPending();
 
     void processConnection(std::size_t index);
+
+    // Applies the draining state on the socket owner thread.
+    int applyDrain();
+
+    // Discards new incoming data while preserving user sockets.
+    void discardIncomingData(std::size_t index) noexcept;
 
     // Registers and queues a decoded user request.
     int handleRequest(

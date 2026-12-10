@@ -171,6 +171,7 @@
     <ClCompile Include="Tests.cpp" />
     <ClCompile Include="TurReceiverTests.cpp" />
     <ClCompile Include="TurRequestIntegrationTests.cpp" />
+    <ClCompile Include="TurShutdownTests.cpp" />
     <ClCompile Include="TwrReceiverTests.cpp" />
     <ClCompile Include="TwrResultIntegrationTests.cpp" />
     <ClCompile Include="TwrWorkerIntegrationTests.cpp" />
