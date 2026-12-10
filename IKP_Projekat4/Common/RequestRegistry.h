@@ -36,7 +36,6 @@ struct RegisteredRequestInfo
 struct RequestReservation
 {
     uint64_t lbRequestId = 0;
-
     Priority priority = Priority::LOW;
 
     PriorityQueueState queuesBefore
@@ -84,6 +83,11 @@ struct ResponseDeliveryResult
 
     int error = 0;
     int shutdownError = 0;
+
+    // Application-level response status.
+    // Meaningful after a response has been selected.
+    ResponseStatus responseStatus =
+        ResponseStatus::SUCCESS;
 };
 
 // Contains an atomic snapshot of outstanding system work.
@@ -121,7 +125,6 @@ struct RequestDrainSnapshot
         return queuedResponses + activeResponses;
     }
 
-    // Processing may finish before response delivery.
     bool isProcessingComplete() const noexcept
     {
         return valid &&
@@ -163,16 +166,10 @@ public:
     ~RequestRegistry() noexcept;
 
     RequestRegistry(const RequestRegistry&) = delete;
-
-    RequestRegistry& operator=(
-        const RequestRegistry&
-        ) = delete;
+    RequestRegistry& operator=(const RequestRegistry&) = delete;
 
     RequestRegistry(RequestRegistry&&) = delete;
-
-    RequestRegistry& operator=(
-        RequestRegistry&&
-        ) = delete;
+    RequestRegistry& operator=(RequestRegistry&&) = delete;
 
     bool isValid() noexcept;
 
@@ -213,9 +210,7 @@ public:
         DWORD timeoutMs = 0
     ) noexcept;
 
-    int cancelReservation(
-        uint64_t lbRequestId
-    ) noexcept;
+    int cancelReservation(uint64_t lbRequestId) noexcept;
 
     int startAssignment(
         uint64_t lbRequestId,
@@ -242,6 +237,7 @@ public:
         uint32_t& bytesCopied
     ) noexcept;
 
+    // Delivers one SUCCESS or CANCELLED response.
     // Only the output thread may call this operation.
     // A failed transmission is never retried.
     ResponseDeliveryResult deliverNextResponse(
@@ -261,9 +257,7 @@ public:
     // - TD, TM and TWR have stopped and been joined.
     // - No dispatcher semaphore signal is outstanding.
     //
-    // Until CANCELLED response delivery is implemented,
-    // the output consumer must also be stopped.
-    //
+    // TO may remain active during cancellation.
     // Completed requests remain unchanged.
     // Partial progress is reported on allocation failure.
     int cancelUnfinishedRequests(
@@ -272,14 +266,11 @@ public:
 
     std::size_t size() noexcept;
 
-    std::size_t getQueueSize(
-        Priority priority
-    ) noexcept;
+    std::size_t getQueueSize(Priority priority) noexcept;
 
     std::size_t getResponseQueueSize() noexcept;
 
     HANDLE getRequestsSemaphore() const noexcept;
-
     HANDLE getResponsesSemaphore() const noexcept;
 
     int getFatalError() noexcept;
@@ -291,9 +282,7 @@ private:
     class UserSessionGuard
     {
     public:
-        explicit UserSessionGuard(
-            SRWLOCK& lock
-        ) noexcept
+        explicit UserSessionGuard(SRWLOCK& lock) noexcept
             : lock_(lock)
         {
             AcquireSRWLockExclusive(&lock_);
@@ -305,10 +294,7 @@ private:
         }
 
         UserSessionGuard(const UserSessionGuard&) = delete;
-
-        UserSessionGuard& operator=(
-            const UserSessionGuard&
-            ) = delete;
+        UserSessionGuard& operator=(const UserSessionGuard&) = delete;
 
     private:
         SRWLOCK& lock_;
@@ -334,10 +320,7 @@ private:
         }
 
         StoredRequest(const StoredRequest&) = delete;
-
-        StoredRequest& operator=(
-            const StoredRequest&
-            ) = delete;
+        StoredRequest& operator=(const StoredRequest&) = delete;
     };
 
     HashMap<StoredRequest*> registry_;
@@ -350,9 +333,7 @@ private:
 
     CRITICAL_SECTION lock_;
 
-    SRWLOCK userSessionLocks_[
-        USER_SESSION_LOCK_COUNT
-    ];
+    SRWLOCK userSessionLocks_[USER_SESSION_LOCK_COUNT];
 
     HANDLE semRequests_;
     HANDLE semResponses_;
@@ -369,13 +350,9 @@ private:
     // Zero means that no response delivery is active.
     uint64_t activeResponseId_ = 0;
 
-    Queue<uint64_t>* selectQueue(
-        Priority priority
-    ) noexcept;
+    Queue<uint64_t>* selectQueue(Priority priority) noexcept;
 
-    SRWLOCK& selectUserSessionLock(
-        uint64_t userSessionId
-    ) noexcept;
+    SRWLOCK& selectUserSessionLock(uint64_t userSessionId) noexcept;
 
     // Requires both the user session and registry locks.
     std::size_t markUserDisconnectedLocked(

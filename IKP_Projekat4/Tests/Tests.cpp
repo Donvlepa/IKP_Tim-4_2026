@@ -178,6 +178,9 @@ int main()
     std::cout << "\n[REQUEST CANCELLATION]\n";
     runRequestCancellationTests();
 
+    std::cout << "\n[RESPONSE CANCELLATION]\n";
+    runResponseCancellationTests();
+
     std::cout << "\n================================\n";
     std::cout << "All tests passed successfully.\n";
     std::cout << "================================\n";

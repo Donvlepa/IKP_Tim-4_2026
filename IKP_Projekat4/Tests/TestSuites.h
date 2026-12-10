@@ -170,3 +170,6 @@ void runRequestRegistryDrainingTests();
 
 // Runs shutdown timeout and request cancellation tests.
 void runRequestCancellationTests();
+
+// Runs cancellation response delivery tests.
+void runResponseCancellationTests();
