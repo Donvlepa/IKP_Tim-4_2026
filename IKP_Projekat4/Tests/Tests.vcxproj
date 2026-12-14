@@ -70,6 +70,9 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <TargetName>IKP</TargetName>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -131,19 +134,70 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="AssignmentSenderTests.cpp" />
+    <ClCompile Include="ConnectionHandoffTests.cpp" />
     <ClCompile Include="ConstantsTests.cpp" />
+    <ClCompile Include="DispatcherSystemIntegrationTests.cpp" />
+    <ClCompile Include="DispatcherTests.cpp" />
+    <ClCompile Include="DispatcherThreadTests.cpp" />
     <ClCompile Include="EnumsTests.cpp" />
     <ClCompile Include="HashMapTests.cpp" />
     <ClCompile Include="MessageBufferTests.cpp" />
     <ClCompile Include="MessageHeaderTests.cpp" />
+    <ClCompile Include="MessageIOTests.cpp" />
+    <ClCompile Include="NetworkIntegrationTests.cpp" />
     <ClCompile Include="PayloadCodecTests.cpp" />
     <ClCompile Include="PayloadTests.cpp" />
+    <ClCompile Include="PrioritySchedulerTests.cpp" />
     <ClCompile Include="ProtocolTests.cpp" />
     <ClCompile Include="QueueTests.cpp" />
+    <ClCompile Include="ReceiverSystemIntegrationTests.cpp" />
+    <ClCompile Include="RegistrationServerTests.cpp" />
+    <ClCompile Include="RequestCancellationTests.cpp" />
     <ClCompile Include="RequestEntryTests.cpp" />
+    <ClCompile Include="RequestProcessingIntegrationTests.cpp" />
+    <ClCompile Include="RequestProcessorTests.cpp" />
+    <ClCompile Include="RequestRegistryAssignmentTests.cpp" />
+    <ClCompile Include="RequestRegistryCompletionTests.cpp" />
+    <ClCompile Include="RequestRegistryDispatchTests.cpp" />
+    <ClCompile Include="RequestRegistryDrainingTests.cpp" />
+    <ClCompile Include="RequestRegistryResponseTests.cpp" />
+    <ClCompile Include="RequestRegistryTests.cpp" />
     <ClCompile Include="RequestTests.cpp" />
+    <ClCompile Include="ResponseCancellationTests.cpp" />
+    <ClCompile Include="ResponseThreadTests.cpp" />
+    <ClCompile Include="SendUtilsTests.cpp" />
+    <ClCompile Include="ShutdownCoordinatorTests.cpp" />
+    <ClCompile Include="ShutdownRecoveryIntegrationTests.cpp" />
+    <ClCompile Include="ShutdownResourceTests.cpp" />
+    <ClCompile Include="ShutdownStateTests.cpp" />
+    <ClCompile Include="SocketUtilsTests.cpp" />
+    <ClCompile Include="StressInfrastructureTests.cpp" />
+    <ClCompile Include="TcpClientTests.cpp" />
+    <ClCompile Include="TcpListenerTests.cpp" />
     <ClCompile Include="Tests.cpp" />
+    <ClCompile Include="TurReceiverTests.cpp" />
+    <ClCompile Include="TurRequestIntegrationTests.cpp" />
+    <ClCompile Include="TurShutdownTests.cpp" />
+    <ClCompile Include="TwrReceiverTests.cpp" />
+    <ClCompile Include="TwrResultIntegrationTests.cpp" />
+    <ClCompile Include="TwrWorkerIntegrationTests.cpp" />
+    <ClCompile Include="UserResponseReceiverTests.cpp" />
+    <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
+    <ClCompile Include="WorkerFailureStressTests.cpp" />
+    <ClCompile Include="WorkerHeartbeatThreadTests.cpp" />
+    <ClCompile Include="WorkerMonitorThreadTests.cpp" />
+    <ClCompile Include="WorkerProcessingThreadTests.cpp" />
+    <ClCompile Include="WorkerReconnectTests.cpp" />
+    <ClCompile Include="WorkerRecoveryIntegrationTests.cpp" />
+    <ClCompile Include="WorkerRegistrationTests.cpp" />
+    <ClCompile Include="WorkerRegistryDispatchTests.cpp" />
+    <ClCompile Include="WorkerRegistryHeartbeatTests.cpp" />
+    <ClCompile Include="WorkerRegistryRecoveryTests.cpp" />
+    <ClCompile Include="WorkerRegistrySessionTests.cpp" />
+    <ClCompile Include="WorkerRegistryTests.cpp" />
+    <ClCompile Include="WorkerThreadIntegrationTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Common\Common.vcxproj">
@@ -151,7 +205,11 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="StressWorkload.h" />
     <ClInclude Include="TestSuites.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ProcessSmokeTest.ps1" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

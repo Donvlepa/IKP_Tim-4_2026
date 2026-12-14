@@ -135,24 +135,57 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="AssignmentSender.h" />
+    <ClInclude Include="ConnectionContext.h" />
+    <ClInclude Include="ConnectionHandoff.h" />
     <ClInclude Include="Constants.h" />
+    <ClInclude Include="Dispatcher.h" />
+    <ClInclude Include="DispatcherThread.h" />
     <ClInclude Include="Enums.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="HashMap.h" />
     <ClInclude Include="MessageBuffer.h" />
     <ClInclude Include="MessageHeader.h" />
+    <ClInclude Include="MessageIO.h" />
     <ClInclude Include="PayloadCodec.h" />
     <ClInclude Include="Payloads.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="PriorityScheduler.h" />
     <ClInclude Include="Protocol.h" />
     <ClInclude Include="Queue.h" />
+    <ClInclude Include="RegistrationServer.h" />
     <ClInclude Include="Request.h" />
     <ClInclude Include="RequestEntry.h" />
+    <ClInclude Include="RequestProcessor.h" />
+    <ClInclude Include="RequestRegistry.h" />
+    <ClInclude Include="ResponseThread.h" />
+    <ClInclude Include="SendUtils.h" />
+    <ClInclude Include="ShutdownCoordinator.h" />
+    <ClInclude Include="ShutdownDeadline.h" />
+    <ClInclude Include="ShutdownState.h" />
+    <ClInclude Include="SocketUtils.h" />
+    <ClInclude Include="TcpClient.h" />
+    <ClInclude Include="TcpListener.h" />
+    <ClInclude Include="TurReceiver.h" />
+    <ClInclude Include="TwrReceiver.h" />
+    <ClInclude Include="UserResponseReceiver.h" />
+    <ClInclude Include="WinsockContext.h" />
     <ClInclude Include="WorkerEntry.h" />
+    <ClInclude Include="WorkerHeartbeatThread.h" />
+    <ClInclude Include="WorkerMonitorThread.h" />
+    <ClInclude Include="WorkerProcessingThread.h" />
+    <ClInclude Include="WorkerRecoveryHandler.h" />
+    <ClInclude Include="WorkerRegistry.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AssignmentSender.cpp" />
     <ClCompile Include="Common.cpp" />
+    <ClCompile Include="ConnectionContext.cpp" />
+    <ClCompile Include="ConnectionHandoff.cpp" />
+    <ClCompile Include="Dispatcher.cpp" />
+    <ClCompile Include="DispatcherThread.cpp" />
     <ClCompile Include="MessageBuffer.cpp" />
+    <ClCompile Include="MessageIO.cpp" />
     <ClCompile Include="PayloadCodec.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -160,8 +193,39 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="PriorityScheduler.cpp" />
     <ClCompile Include="Protocol.cpp" />
+    <ClCompile Include="RegistrationServer.cpp" />
     <ClCompile Include="RequestEntry.cpp" />
+    <ClCompile Include="RequestProcessor.cpp" />
+    <ClCompile Include="RequestRegistry.cpp" />
+    <ClCompile Include="RequestRegistryAssignment.cpp" />
+    <ClCompile Include="RequestRegistryCancellation.cpp" />
+    <ClCompile Include="RequestRegistryCompletion.cpp" />
+    <ClCompile Include="RequestRegistryDispatch.cpp" />
+    <ClCompile Include="RequestRegistryDraining.cpp" />
+    <ClCompile Include="RequestRegistryResponse.cpp" />
+    <ClCompile Include="ResponseThread.cpp" />
+    <ClCompile Include="SendUtils.cpp" />
+    <ClCompile Include="ShutdownCoordinator.cpp" />
+    <ClCompile Include="ShutdownState.cpp" />
+    <ClCompile Include="SocketUtils.cpp" />
+    <ClCompile Include="TcpClient.cpp" />
+    <ClCompile Include="TcpListener.cpp" />
+    <ClCompile Include="TurReceiver.cpp" />
+    <ClCompile Include="TwrReceiver.cpp" />
+    <ClCompile Include="TwrResultHandling.cpp" />
+    <ClCompile Include="UserResponseReceiver.cpp" />
+    <ClCompile Include="WinsockContext.cpp" />
+    <ClCompile Include="WorkerHeartbeatThread.cpp" />
+    <ClCompile Include="WorkerMonitorThread.cpp" />
+    <ClCompile Include="WorkerProcessingThread.cpp" />
+    <ClCompile Include="WorkerRegistry.cpp" />
+    <ClCompile Include="WorkerRegistryCleanup.cpp" />
+    <ClCompile Include="WorkerRegistryDispatch.cpp" />
+    <ClCompile Include="WorkerRegistryHeartbeat.cpp" />
+    <ClCompile Include="WorkerRegistryRecovery.cpp" />
+    <ClCompile Include="WorkerRegistrySession.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
