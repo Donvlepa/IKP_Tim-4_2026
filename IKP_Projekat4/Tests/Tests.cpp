@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstring>
 #include "TestSuites.h"
 
 namespace
@@ -10,8 +11,85 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char* argv[])
 {
+    // Special test execution modes.
+    if (argc == 2)
+    {
+        // UMDH memory leak testing mode.
+        if (std::strcmp(argv[1], "umdh") == 0)
+        {
+            std::cout << "\n[UMDH WARMUP]\n";
+
+            runStressInfrastructureTests();
+            runWorkerFailureStressTests();
+
+            std::cout << "\n[UMDH BASELINE READY]\n";
+            std::cout << "Press ENTER after snapshot 1."
+                << std::endl;
+
+            std::cin.get();
+
+            for (int batch = 1; batch <= 2; ++batch)
+            {
+                for (int i = 0; i < 10; ++i)
+                {
+                    std::cout << "\n[UMDH BATCH "
+                        << batch << " - RUN "
+                        << i + 1 << "/10]\n";
+
+                    runStressInfrastructureTests();
+                    runWorkerFailureStressTests();
+                }
+
+                std::cout << "\n[UMDH SNAPSHOT "
+                    << batch + 1 << " READY]\n";
+
+                std::cout << "Press ENTER after snapshot."
+                    << std::endl;
+
+                std::cin.get();
+            }
+
+            std::cout << "\nUMDH TEST COMPLETED.\n";
+
+            return 0;
+        }
+
+        // Repeated stress test without worker failure.
+        if (std::strcmp(argv[1], "stress1") == 0)
+        {
+            for (int i = 0; i < 30; ++i)
+            {
+                std::cout << "\nSTRESS TEST 1 - RUN "
+                    << i + 1 << "/30\n";
+
+                runStressInfrastructureTests();
+            }
+
+            return 0;
+        }
+
+        // Repeated stress test with worker failure.
+        if (std::strcmp(argv[1], "stress2") == 0)
+        {
+            for (int i = 0; i < 10; ++i)
+            {
+                std::cout << "\nSTRESS TEST 2 - RUN "
+                    << i + 1 << "/10\n";
+
+                runWorkerFailureStressTests();
+            }
+
+            return 0;
+        }
+
+        std::cerr << "Invalid test argument.\n";
+
+        return 1;
+    }
+
+    // Standard execution of all project tests.
     std::cout << "================================\n";
     std::cout << "       IKP PROJECT 4 TESTS       \n";
     std::cout << "================================\n";
