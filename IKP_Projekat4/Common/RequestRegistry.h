@@ -30,6 +30,11 @@ struct RegisteredRequestInfo
     bool responseSent = false;
 
     uint32_t dataSize = 0;
+
+    // High-resolution queue waiting measurements.
+    LONGLONG admittedAtTicks = 0;
+    LONGLONG firstAssignedAtTicks = 0;
+    uint64_t firstAssignmentOrder = 0;
 };
 
 // Describes a request reserved by the dispatcher.
@@ -37,11 +42,7 @@ struct RequestReservation
 {
     uint64_t lbRequestId = 0;
     Priority priority = Priority::LOW;
-
-    PriorityQueueState queuesBefore
-    {
-        false, false, false
-    };
+    PriorityQueueState queuesBefore{ false, false, false };
 };
 
 // Describes a started request assignment.
@@ -52,11 +53,7 @@ struct RequestAssignment
     uint64_t workerId = 0;
 
     Priority priority = Priority::LOW;
-
-    PriorityQueueState queuesAfter
-    {
-        false, false, false
-    };
+    PriorityQueueState queuesAfter{ false, false, false };
 };
 
 // Describes the outcome of one response delivery operation.
@@ -72,8 +69,7 @@ enum class ResponseDeliveryStatus
 // Contains response delivery information.
 struct ResponseDeliveryResult
 {
-    ResponseDeliveryStatus status =
-        ResponseDeliveryStatus::Idle;
+    ResponseDeliveryStatus status = ResponseDeliveryStatus::Idle;
 
     uint64_t lbRequestId = 0;
     uint64_t clientRequestId = 0;
@@ -84,10 +80,8 @@ struct ResponseDeliveryResult
     int error = 0;
     int shutdownError = 0;
 
-    // Application-level response status.
     // Meaningful after a response has been selected.
-    ResponseStatus responseStatus =
-        ResponseStatus::SUCCESS;
+    ResponseStatus responseStatus = ResponseStatus::SUCCESS;
 };
 
 // Contains an atomic snapshot of outstanding system work.
@@ -159,10 +153,7 @@ class RequestRegistry
 public:
     static constexpr std::size_t MAX_REQUESTS = 20000;
 
-    explicit RequestRegistry(
-        std::size_t maxRequests = MAX_REQUESTS
-    );
-
+    explicit RequestRegistry(std::size_t maxRequests = MAX_REQUESTS);
     ~RequestRegistry() noexcept;
 
     RequestRegistry(const RequestRegistry&) = delete;
@@ -194,9 +185,7 @@ public:
     ) noexcept;
 
     // TUR must call this before closing the user socket.
-    std::size_t markUserDisconnected(
-        uint64_t userSessionId
-    ) noexcept;
+    std::size_t markUserDisconnected(uint64_t userSessionId) noexcept;
 
     bool peekNext(
         Priority priority,
@@ -237,7 +226,6 @@ public:
         uint32_t& bytesCopied
     ) noexcept;
 
-    // Delivers one SUCCESS or CANCELLED response.
     // Only the output thread may call this operation.
     // A failed transmission is never retried.
     ResponseDeliveryResult deliverNextResponse(
@@ -246,9 +234,7 @@ public:
     );
 
     // Returns a consistent snapshot of outstanding work.
-    int getDrainSnapshot(
-        RequestDrainSnapshot& snapshot
-    ) noexcept;
+    int getDrainSnapshot(RequestDrainSnapshot& snapshot) noexcept;
 
     // Cancels all QUEUED and IN_PROGRESS requests.
     //
@@ -265,9 +251,7 @@ public:
     ) noexcept;
 
     std::size_t size() noexcept;
-
     std::size_t getQueueSize(Priority priority) noexcept;
-
     std::size_t getResponseQueueSize() noexcept;
 
     HANDLE getRequestsSemaphore() const noexcept;
@@ -312,6 +296,11 @@ private:
         // True after a terminal response delivery outcome.
         bool responseHandled = false;
 
+        // Preserve original waiting measurements across retries.
+        LONGLONG admittedAtTicks = 0;
+        LONGLONG firstAssignedAtTicks = 0;
+        uint64_t firstAssignmentOrder = 0;
+
         StoredRequest() = default;
 
         ~StoredRequest() noexcept
@@ -328,7 +317,6 @@ private:
     Queue<uint64_t> qh_;
     Queue<uint64_t> qm_;
     Queue<uint64_t> ql_;
-
     Queue<uint64_t> responseQueue_;
 
     CRITICAL_SECTION lock_;
@@ -339,9 +327,7 @@ private:
     HANDLE semResponses_;
 
     std::size_t maxRequests_;
-
     uint64_t nextRequestId_;
-
     int fatalError_;
 
     // Zero means that no request is reserved.
@@ -349,6 +335,9 @@ private:
 
     // Zero means that no response delivery is active.
     uint64_t activeResponseId_ = 0;
+
+    // Monotonic sequence of first assignment attempts.
+    uint64_t firstAssignmentCount_ = 0;
 
     Queue<uint64_t>* selectQueue(Priority priority) noexcept;
 

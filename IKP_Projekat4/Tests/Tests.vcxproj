@@ -172,6 +172,7 @@
     <ClCompile Include="ShutdownResourceTests.cpp" />
     <ClCompile Include="ShutdownStateTests.cpp" />
     <ClCompile Include="SocketUtilsTests.cpp" />
+    <ClCompile Include="StressInfrastructureTests.cpp" />
     <ClCompile Include="TcpClientTests.cpp" />
     <ClCompile Include="TcpListenerTests.cpp" />
     <ClCompile Include="Tests.cpp" />
@@ -184,6 +185,7 @@
     <ClCompile Include="UserResponseReceiverTests.cpp" />
     <ClCompile Include="WinsockContextTests.cpp" />
     <ClCompile Include="WorkerEntryTests.cpp" />
+    <ClCompile Include="WorkerFailureStressTests.cpp" />
     <ClCompile Include="WorkerHeartbeatThreadTests.cpp" />
     <ClCompile Include="WorkerMonitorThreadTests.cpp" />
     <ClCompile Include="WorkerProcessingThreadTests.cpp" />
@@ -203,6 +205,7 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="StressWorkload.h" />
     <ClInclude Include="TestSuites.h" />
   </ItemGroup>
   <ItemGroup>

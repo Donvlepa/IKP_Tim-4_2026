@@ -74,3 +74,7 @@ void runResponseCancellationTests();
 void runShutdownCoordinatorTests();
 void runShutdownResourceTests();
 void runShutdownRecoveryIntegrationTests();
+
+// Stress and performance tests.
+void runStressInfrastructureTests();
+void runWorkerFailureStressTests();
